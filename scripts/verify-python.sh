@@ -78,5 +78,8 @@ PY
   )
 done
 
+if [ "${SEIKOTRACE_INTEROP:-0}" = 1 ]; then
+  node scripts/verify-interop.mjs "$work/$1/.venv/bin/python" "$work" "$@"
+fi
 mkdir -p artifacts/python
 cp "$wheel" "$work"/*.json artifacts/python/
