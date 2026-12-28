@@ -17,3 +17,4 @@ export { contextRecord, parseContextRecord, type ContextRecord } from "./context
 export { analyzeContext, createContextAnalyzer, type ContextFilter, type ContextSummary, type ToolContext } from "./aggregate.js";
 export type { FieldContext } from "./field-totals.js";
 export { createJournal } from "./journal.js";
+export { compareContext, type ContextCase, type ContextComparison } from "./context-comparison.js";
