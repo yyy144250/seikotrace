@@ -5,6 +5,7 @@ import { Recorder } from "./recorder.js";
 import { langchain, type LangChainOptions } from "./langchain.js";
 import type { Flow, ToolContent } from "./flow.js";
 import { observeFetch } from "./transport.js";
+import { fieldSampler, type ToolFields } from "./fields.js";
 import { insights, type Insight } from "./insights.js";
 import { failure, validKey } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
@@ -20,6 +21,8 @@ export interface Options {
   app: string;
   environment?: string;
   rates?: readonly Rate[];
+  /** Opt in to compact JSON value sizes for static, non-sensitive field names. */
+  toolFields?: ToolFields;
   /** Called with a detached copy, including on rejection. Never receives the business result. */
   onRunEnd?: (report: Report) => void | Promise<void>;
 }
@@ -44,7 +47,8 @@ export interface ToolHandle {
 type Job<T, H> = (handle: H) => T | Promise<T>;
 type Scope = {recorder: Recorder; parent?: string};
 
-export function createTracer({app, environment = "default", rates = [], onRunEnd}: Options) {
+export function createTracer({app, environment = "default", rates = [], toolFields, onRunEnd}: Options) {
+  const sample = fieldSampler(toolFields);
   if (!validKey(app) || !validKey(environment)) throw new TypeError("Invalid app or environment");
   const table = rates.map(({provider, model, input, output, cached}) => ({provider, model, input, output, cached}));
   validateRates(table);
@@ -70,7 +74,7 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
   }
 
   async function run<T>(name: string, job: Job<T, RunHandle>) {
-    const recorder = new Recorder(app, environment, name);
+    const recorder = new Recorder(app, environment, name, sample);
     const handle: RunHandle = {
       traceId: recorder.run.traceId,
       setStatus: value => recorder.status(value),

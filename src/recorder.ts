@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { ContextFlow, type ToolContent } from "./flow.js";
+import type { fieldSampler } from "./fields.js";
 import { counters, validKey, validName, validStatus } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
 
@@ -7,13 +8,14 @@ const MAX_MS = 86_400_000;
 
 export class Recorder {
   readonly run: Run;
-  readonly flow = new ContextFlow();
+  readonly flow: ContextFlow;
   private readonly results = new Map<string, ReturnType<ContextFlow["capture"]>>();
   private readonly started = performance.now();
   private readonly pending = new Map<string, Span>();
   private closed = false;
 
-  constructor(app: string, environment: string, name: string) {
+  constructor(app: string, environment: string, name: string, sample?: ReturnType<typeof fieldSampler>) {
+    this.flow = new ContextFlow(sample);
     if (!validName(name)) throw new TypeError("Expected a static operation label");
     this.run = {version: 1, app, environment, name, traceId: randomBytes(16).toString("hex"),
       status: "unknown", startedAt: Date.now(), durationMs: 0, spans: []};

@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import type { FieldSize, fieldSampler } from "./fields.js";
 
 export interface ToolContent { ref: string; text: string }
 interface Captured { key: string; source: Source; content: string }
@@ -13,6 +14,7 @@ export interface Source {
   sentCopies: number;
   sentRequests: number;
   sentBytes: number;
+  fields?: FieldSize[];
 }
 
 export interface FlowEvent {
@@ -41,6 +43,7 @@ function fits(value: string) {
 
 // One key per operation. Neither external IDs nor fingerprints cross the report boundary.
 export class ContextFlow {
+  constructor(private readonly sample?: ReturnType<typeof fieldSampler>) {}
   private key = randomBytes(32);
   private byRef = new Map<string, {source: Source; content: string} | null>();
   private repeated = new Set<string>();
@@ -75,6 +78,8 @@ export class ContextFlow {
     const source: Source = {toolId, name, bytes: Buffer.byteLength(text),
       preparedCopies: 0, preparedRequests: 0, preparedBytes: 0,
       sentCopies: 0, sentRequests: 0, sentBytes: 0};
+    const fields = this.sample?.(name, text);
+    if (fields) source.fields = fields;
     return {key, source, content: this.hash(text)};
   }
 

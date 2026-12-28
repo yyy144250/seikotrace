@@ -10,3 +10,5 @@ export type { LangChainOptions } from "./langchain.js";
 export type { Insight } from "./insights.js";
 export { compareRuns } from "./compare.js";
 export type { CaseRun, Comparison } from "./compare.js";
+export type { ToolFields, FieldSize } from "./fields.js";
+export { formatReport, formatComparison } from "./format.js";
