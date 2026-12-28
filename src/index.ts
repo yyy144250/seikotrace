@@ -8,3 +8,5 @@ export type { Report, RunHandle, ModelHandle, ToolHandle, Options } from "./trac
 export type { Flow, FlowEvent, Source, ToolContent } from "./flow.js";
 export type { LangChainOptions } from "./langchain.js";
 export type { Insight } from "./insights.js";
+export { compareRuns } from "./compare.js";
+export type { CaseRun, Comparison } from "./compare.js";

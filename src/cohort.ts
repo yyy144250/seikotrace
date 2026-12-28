@@ -3,7 +3,7 @@ import type { Run } from "./wire.js";
 import { parseRun } from "./validate.js";
 
 // Count failures, never double-count a replayed trace or gateway request.
-export function summarize(runs: readonly Run[], rates: readonly Rate[] = []) {
+export function checkedRuns(runs: readonly Run[]): Run[] {
   const seen = new Set<string>();
   const requests = new Set<string>();
   const checked = runs.map(parseRun);
@@ -18,5 +18,9 @@ export function summarize(runs: readonly Run[], rates: readonly Rate[] = []) {
       requests.add(span.requestId);
     }
   }
-  return aggregate(checked,rates);
+  return checked;
+}
+
+export function summarize(runs: readonly Run[], rates: readonly Rate[] = []) {
+  return aggregate(checkedRuns(runs),rates);
 }
