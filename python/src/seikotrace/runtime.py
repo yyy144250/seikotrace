@@ -13,6 +13,7 @@ from time import monotonic_ns, time_ns
 from typing import Callable
 
 from .contract import clean_usage, parse_context_record, valid_key, valid_name
+from .flow import Flow, field_config
 
 _LIMIT_MS = 86_400_000
 
@@ -27,7 +28,8 @@ def _status(value):
 
 class Tracer:
     def __init__(self, *, app: str, environment: str = "default",
-                 on_run_end: Callable[[dict], None] | None = None):
+                 on_run_end: Callable[[dict], None] | None = None, tool_fields=None):
+        self._fields = field_config(tool_fields)
         if not valid_key(app) or not valid_key(environment):
             raise ValueError("Expected static app and environment keys")
         if on_run_end is not None and (not callable(on_run_end) or asyncio.iscoroutinefunction(on_run_end)):
@@ -43,7 +45,7 @@ class Tracer:
 
     @contextmanager
     def run(self, name: str):
-        run = Run(self._app, self._environment, name)
+        run = Run(self._app, self._environment, name, self._fields)
         try:
             yield run
         except BaseException as exc:
@@ -64,6 +66,17 @@ def create_tracer(**options) -> Tracer:
     return Tracer(**options)
 
 
+class Tool:
+    def __init__(self, run, span_id):
+        self._run, self._id = run, span_id
+
+    def input(self, text):
+        self._run.tool_input(self._id, text)
+
+    def output(self, ref, text):
+        self._run.tool_output(self._id, ref, text)
+
+
 class Model:
     def __init__(self, run, span_id):
         self._run, self._id, self._usage = run, span_id, None
@@ -71,9 +84,13 @@ class Model:
     def set_usage(self, **counts):
         self._usage = clean_usage(counts)
 
+    def context(self, items):
+        self._run.prepared(self._id, items)
+
 
 class Run:
-    def __init__(self, app, environment, name):
+    def __init__(self, app, environment, name, fields):
+        self._flow = Flow(fields)
         if not valid_name(name):
             raise ValueError("Expected a static operation name")
         self._lock = RLock()
@@ -132,6 +149,30 @@ class Run:
             self._open[span_id] = row
             return span_id
 
+    def tool_input(self, span_id, text):
+        with self._lock:
+            row = self._open.get(span_id)
+            if row and row["kind"] == "tool":
+                self._flow.tool_input(row, text)
+
+    def tool_output(self, span_id, ref, text):
+        with self._lock:
+            row = self._open.get(span_id)
+            if row and row["kind"] == "tool":
+                self._flow.capture(row, ref, text)
+
+    def prepared(self, span_id, items, unknown=0):
+        with self._lock:
+            row = self._open.get(span_id)
+            if row and row["kind"] == "model":
+                self._flow.observe("prepared", self._flow.match(items, unknown), modelId=span_id)
+
+    def local_hit(self):
+        with self._lock:
+            if not self._closed:
+                flow = self._flow.value
+                flow["localHits"] = flow.get("localHits", 0) + 1
+
     def end(self, span_id, status, usage=None):
         with self._lock:
             if self._closed or span_id is None:
@@ -141,6 +182,8 @@ class Run:
                 return self.drop()
             row.update(status=status if _status(status) else "unknown",
                        durationMs=min(self._elapsed(), _LIMIT_MS) - row["startMs"])
+            if row["kind"] == "tool":
+                self._flow.finish_tool(row)
             if row["kind"] == "model" and usage is not None:
                 cleaned = clean_usage(usage)
                 if cleaned is not None:
@@ -150,7 +193,8 @@ class Run:
     def _span(self, kind, name, **labels):
         span_id = self.start(kind, name, parent_id=self._parent.get(), **labels)
         token = self._parent.set(span_id)
-        handle = Model(self, span_id) if kind == "model" else None
+        factory = {"model": Model, "tool": Tool}.get(kind)
+        handle = factory(self, span_id) if factory else None
         status = "ok"
         try:
             yield handle
@@ -159,10 +203,13 @@ class Run:
             raise
         finally:
             self._parent.reset(token)
-            self.end(span_id, status, handle._usage if handle else None)
+            self.end(span_id, status, handle._usage if isinstance(handle, Model) else None)
 
     def step(self, name):
         return self._span("step", name)
+
+    def tool(self, name):
+        return self._span("tool", name)
 
     def model(self, name, *, provider, model):
         return self._span("model", name, provider=provider, model=model)
@@ -177,5 +224,5 @@ class Run:
                 self.drop()
             self._data["durationMs"] = min(elapsed, _LIMIT_MS)
             self._closed = True
-            flow = dict(version=1, sources=[], events=[], dropped=0)
+            flow = self._flow.close()
             self._record = parse_context_record(dict(version=1, run=self._data, flow=flow))
