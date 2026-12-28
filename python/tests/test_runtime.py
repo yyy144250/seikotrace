@@ -6,6 +6,18 @@ from seikotrace import create_tracer, parse_context_record
 
 
 class Runtime(unittest.TestCase):
+    def test_misconfigured_async_sink_cannot_lose_data_silently(self):
+        class Writer:
+            async def __call__(self, record):
+                pass
+        with self.assertRaises(TypeError):
+            create_tracer(app="demo", on_run_end=Writer())
+        tracer = create_tracer(app="demo", on_run_end=lambda r: Writer()(r))
+        with tracer.run("test") as run:
+            run.set_status("ok")
+        self.assertEqual(run.record["run"]["status"], "ok")
+        self.assertEqual(tracer.lost, 1)
+
     def test_end_detaches_and_late_writes_ignored(self):
         tracer = create_tracer(app="demo", on_run_end=lambda r: r["run"].clear())
         with tracer.run("lookup") as run:

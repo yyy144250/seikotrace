@@ -7,6 +7,7 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from inspect import isawaitable, iscoroutine, iscoroutinefunction
 from secrets import token_hex
 from threading import RLock
 from time import monotonic_ns, time_ns
@@ -32,7 +33,8 @@ class Tracer:
         self._fields = field_config(tool_fields)
         if not valid_key(app) or not valid_key(environment):
             raise ValueError("Expected static app and environment keys")
-        if on_run_end is not None and (not callable(on_run_end) or asyncio.iscoroutinefunction(on_run_end)):
+        if on_run_end is not None and (not callable(on_run_end) or iscoroutinefunction(on_run_end)
+                                       or iscoroutinefunction(on_run_end.__call__)):
             raise TypeError("Expected a synchronous on_run_end")
         self._app, self._environment, self._sink = app, environment, on_run_end
         self._lock = RLock()
@@ -54,8 +56,12 @@ class Tracer:
         finally:
             try:
                 run._close()
-                if self._sink:
-                    self._sink(run.record)
+                if self._sink is not None:
+                    result = self._sink(run.record)
+                    if isawaitable(result):
+                        if iscoroutine(result):
+                            result.close()
+                        raise TypeError("on_run_end returned an awaitable")
             except Exception:
                 # Reporting failure must not change the business result.
                 with self._lock:

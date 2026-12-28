@@ -7,16 +7,16 @@ cd "$(dirname "$0")/.."
 root=$(pwd -P)
 
 usage() {
-  echo "Usage: $0 [langchain-agent]" >&2
+  echo "Usage: $0 [langchain-agent] [langgraph-agent]" >&2
   exit 2
 }
 if [ "$#" -eq 0 ]; then
-  set -- langchain-agent
+  set -- langchain-agent langgraph-agent
 fi
 [ "$#" -le 2 ] && [ "$1" != "${2-}" ] || usage
 for app do
   case "$app" in
-    langchain-agent) ;;
+    langchain-agent|langgraph-agent) ;;
     *) usage ;;
   esac
 done

@@ -144,6 +144,33 @@ class TransportTests(unittest.TestCase):
         events = {e["requestIndex"]: (e["httpStatus"], e["unknown"]) for e in flow["events"]}
         self.assertEqual(events, {1: (200, 1), 2: (503, 0)})
 
+    def test_concurrent_reuse_of_one_request_object(self):
+        async def send():
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def respond(request):
+                if not started.is_set():
+                    started.set()
+                    await release.wait()
+                    return httpx.Response(503)
+                release.set()
+                return httpx.Response(200)
+
+            with create_tracer(app="demo").run("diag") as run:
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False,
+                                             event_hooks=run.httpx_hooks(asynchronous=True)) as client:
+                    req = client.build_request("POST", _CHAT, json={"messages": []})
+                    first = asyncio.create_task(client.send(req))
+                    await started.wait()
+                    await client.send(req)
+                    await first
+            return run.record["flow"]
+
+        flow = asyncio.run(send())
+        self.assertEqual({e["requestIndex"]: e["httpStatus"] for e in flow["events"]}, {1: 503, 2: 200})
+        self.assertEqual(flow["dropped"], 0)
+
     def test_response_after_close_cannot_mutate_record(self):
         request = httpx.Request("POST", _CHAT, json={"messages": []})
         with create_tracer(app="demo").run("diag") as run:

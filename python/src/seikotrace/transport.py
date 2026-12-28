@@ -1,7 +1,8 @@
 """HTTPX event hooks for Chat Completions and Responses requests."""
 
+import asyncio
 import json
-from threading import Lock
+from threading import Lock, get_ident
 from weakref import WeakKeyDictionary
 
 from .content import plain_text
@@ -55,6 +56,15 @@ def httpx_hooks(run, *, asynchronous=False):
     pending = WeakKeyDictionary()
     lock = Lock()
 
+    def owner():
+        # The same request instance may be sent by concurrent tasks.
+        if asynchronous:
+            try:
+                return id(asyncio.current_task())
+            except RuntimeError:  # non-asyncio backend
+                pass
+        return get_ident()
+
     def on_request(request):
         try:
             if request.method != "POST":
@@ -66,14 +76,14 @@ def httpx_hooks(run, *, asynchronous=False):
             ticket = run.dispatch(*_inspect(request, chat))
             if ticket is not None:
                 with lock:
-                    pending[request] = ticket
+                    pending.setdefault(request, {})[owner()] = ticket
         except Exception:
             run.drop()
 
     def on_response(response):
         try:
             with lock:
-                ticket = pending.pop(response.request, None)
+                ticket = pending.get(response.request, {}).pop(owner(), None)
             if ticket is not None:
                 run.returned(ticket, response.status_code)
         except Exception:
