@@ -5,10 +5,12 @@ import { Recorder } from "./recorder.js";
 import { langchain, type LangChainOptions } from "./langchain.js";
 import type { Flow, ToolContent } from "./flow.js";
 import { observeFetch } from "./transport.js";
+import { insights, type Insight } from "./insights.js";
 import { failure, validKey } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
 
 export interface Report {
+  insights: Insight[];
   flow: Flow;
   run: Run;
   metrics: Metrics;
@@ -52,7 +54,9 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
 
   function report(recorder: Recorder): Report {
     const run = recorder.close();
-    const result = {run, metrics: summarize([run], table), flow: recorder.flow.close()};
+    const metrics = summarize([run], table);
+    const flow = recorder.flow.close();
+    const result = {run, metrics, flow, insights: insights(run, metrics, flow)};
     if (onRunEnd) {
       if (exports.size >= 64) lost++;
       else {
