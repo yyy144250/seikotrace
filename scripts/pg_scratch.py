@@ -13,7 +13,9 @@ MIGRATION = Path(__file__).resolve().parents[1] / "python/src/seikotrace/postgre
 @contextmanager
 def database():
     """Use libpq PG* settings for a local, disposable test cluster with CREATEDB."""
-    if not os.environ.get("PGHOST", "").startswith("/") or not os.environ.get("PGPORT", "").isdigit():
+    host = os.environ.get("PGHOST", "")
+    if (not host.startswith("/") or "," in host or os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE")
+            or not os.environ.get("PGPORT", "").isdigit()):
         raise RuntimeError("Explicit PGHOST (Unix socket directory) and PGPORT required")
     name = "seikotrace_test_" + secrets.token_hex(8)
     ident = sql.Identifier(name)
