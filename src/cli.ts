@@ -3,7 +3,41 @@ import { createJournal } from "./journal.js";
 import { createContextAnalyzer, type ContextFilter } from "./aggregate.js";
 import { formatContext } from "./format-context.js";
 
-const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]";
+const uiUsage = "seikotrace ui [FILE ...] [--rates FILE] [--port PORT] [--demo]";
+const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]\n" + uiUsage;
+
+async function ui(args:string[]) {
+  if (args.length === 1 && args[0] === "--help") return console.log(uiUsage);
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  let port = 0, rates: string | undefined;
+  for (let i=0;i<args.length;i++) {
+    const flag = args[i];
+    if (flag && !flag.startsWith("-")) {
+      paths.push(flag);
+      continue;
+    }
+    if (seen.has(flag)) throw new Error(uiUsage);
+    seen.add(flag);
+    if (flag === "--demo") continue;
+    const value = args[++i];
+    if (!value || value.startsWith("-")) throw new Error(uiUsage);
+    if (flag === "--rates") rates = value;
+    else if (flag === "--port" && /^\d{1,5}$/.test(value) && Number(value) <= 65535) port = Number(value);
+    else throw new Error(uiUsage);
+  }
+  if (!paths.length) paths.push("./seikotrace.jsonl");
+  try {
+    const {startUI} = await import("./ui.js");
+    const {server,url} = await startUI({paths, rates, port, demo:seen.has("--demo")});
+    const stop = () => server.close();
+    process.once("SIGINT",stop);
+    process.once("SIGTERM",stop);
+    console.log(url);
+  } catch {
+    throw new Error("Cannot start SeikoTrace UI");
+  }
+}
 
 function date(value:string) {
   const time = Date.parse(value);
@@ -13,6 +47,7 @@ function date(value:string) {
 }
 
 async function main(args:string[]) {
+  if (args[0] === "ui") return ui(args.slice(1));
   if (args.length === 1 && args[0] === "--help") {
     console.log(usage);
     return;
