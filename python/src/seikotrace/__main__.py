@@ -1,4 +1,4 @@
-"""Read local v1 evidence without loading integrations or making network calls."""
+"""Inspect local v1 evidence from the terminal or a loopback workbench."""
 
 import argparse
 import json
@@ -89,7 +89,21 @@ def main(argv=None):
             cmd.add_argument("after")
         cmd.add_argument("--rates", type=Path, help="local price list in USD per million tokens")
         cmd.add_argument("--json", action="store_true")
+    ui = commands.add_parser("ui", help="serve the local workbench on 127.0.0.1")
+    ui.add_argument("files", nargs="*", metavar="FILE", type=Path, help="default: ./seikotrace.jsonl")
+    ui.add_argument("--rates", type=Path, help="local price list in USD per million tokens")
+    ui.add_argument("--port", type=int, default=0, help="listen port (default: automatic)")
+    ui.add_argument("--demo", action="store_true", help="label the supplied measurements as demo data")
     args = parser.parse_args(argv)
+    if args.command == "ui":
+        from .ui import serve
+
+        if not 0 <= args.port <= 65535:
+            parser.error("Expected a port from 0 to 65535")
+        try:
+            return serve(args.files, rates=args.rates, port=args.port, demo=args.demo)
+        except OSError:
+            parser.error("Could not start the local workbench")
     try:
         rates = _rates(args.rates)
         if args.command == "summary":
