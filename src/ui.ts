@@ -8,12 +8,17 @@ import { finished } from "node:stream/promises";
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { validateRates, type Rate } from "./cost.js";
 import { createJournal, parseLocalJSON } from "./journal.js";
+import { parseSummary, PostgresReadLimitError, type Summary, type SummaryWindow } from "./summary.js";
+
+export type { Summary, SummaryBucket, SummaryScope } from "./summary.js";
 
 const host = "127.0.0.1";
 const maxRecords = 10000;
 const api = "/api/snapshot";
 const hours = {"1h":1, "24h":24, "7d":7*24, "30d":30*24};
 type DataWindow = keyof typeof hours;
+const steps = {"1h":300000, "24h":3600000, "7d":3600000, "30d":86400000};
+type Target = {window: DataWindow} | {window: "detail"; from: number; until: number};
 const maxBytes = 32 * 1024 * 1024;
 const maxRates = 1024 * 1024;
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -27,10 +32,14 @@ export interface WorkbenchQuery {
   readonly limit: number;
 }
 
+export type WorkbenchSummaryQuery = Readonly<SummaryWindow & {rates: readonly Rate[]}>;
+
 type Rows = AsyncIterable<unknown> | Iterable<unknown>;
 export interface WorkbenchOptions {
   /** Run an authorized query restricted to this window. Return v1 context records. */
   read: (query: WorkbenchQuery) => Rows | Promise<Rows>;
+  /** Provide an aggregate for the same authorized scope. Enables detail windows up to one day. */
+  summary?: (query: WorkbenchSummaryQuery) => Summary | Promise<Summary>;
   /** Optional local price file, reread on refresh. */
   rates?: string;
   demo?: boolean;
@@ -42,7 +51,7 @@ interface Settings {
   rates?: string;
   port: number;
 }
-type Options = Settings & ({paths: string[]} | {read: WorkbenchOptions["read"]});
+type Options = Settings & ({paths: string[]} | Pick<WorkbenchOptions, "read" | "summary">);
 
 class SnapshotError extends Error {
   constructor(readonly code: "journal" | "source" | "limit" | "duplicate" | "rates") { super(code); }
@@ -82,7 +91,7 @@ async function readRates(path: string): Promise<Rate[]> {
   }
 }
 
-async function snapshot(options: Options, window?: DataWindow) {
+async function snapshot(options: Options, target?: Target) {
   const traces = new Set<string>(), requests = new Set<string>();
   const records: string[] = [];
   let bytes = 0;
@@ -102,9 +111,17 @@ async function snapshot(options: Options, window?: DataWindow) {
 
   let source;
   if ("read" in options) {
-    window ??= "24h";
-    const until = Date.now(), from = until - hours[window] * 3600000;
-    source = {window, from, until};
+    target ??= {window:"24h"};
+    const until = target.window === "detail" ? target.until : Date.now();
+    const from = target.window === "detail" ? target.from : until - hours[target.window] * 3600000;
+    source = {window:target.window, from, until};
+    if (options.summary && target.window !== "detail") {
+      const step = steps[target.window];
+      const rates = options.rates ? await readRates(options.rates) : [];
+      const result = await options.summary({from, until, step, rates});
+      const summary = parseSummary(result, {from, until, step});
+      return JSON.stringify({version:2, demo:options.demo, source, ...summary});
+    }
     // Keep the trusted bounds separate from the caller's copy of the query.
     const rows = await options.read({from, until, limit:maxRecords + 1});
     if (typeof rows === "string") throw new SnapshotError("source");
@@ -132,14 +149,16 @@ async function snapshot(options: Options, window?: DataWindow) {
 // Serialize refreshes across tabs, including writes to a slow client.
 function createRefresh(options: Options) {
   let tail = Promise.resolve();
-  function enqueue(res: ServerResponse, window?: DataWindow) {
+  function enqueue(res: ServerResponse, target?: Target) {
     tail = tail.then(async () => {
       if (res.destroyed) return;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       try {
-        res.end(await snapshot(options, window));
+        res.end(await snapshot(options, target));
       } catch (error) {
-        const code = error instanceof SnapshotError ? error.code : window ? "source" :
+        const window = target?.window;
+        const code = error instanceof SnapshotError ? error.code :
+          error instanceof PostgresReadLimitError ? "limit" : window ? "source" :
           error instanceof Error && error.message === "Journal exceeds maxBytes" ? "limit" : "journal";
         res.writeHead(422).end(JSON.stringify({error:code, window}));
       }
@@ -152,7 +171,18 @@ function createRefresh(options: Options) {
     targets.set(api, "24h");
     for (const name of Object.keys(hours) as DataWindow[]) targets.set(api + "?window=" + name, name);
   }
-  return {enqueue, targets};
+  function resolve(path: string): Target | undefined {
+    const window = targets.get(path);
+    if (window) return {window};
+    if (!("read" in options && options.summary)) return;
+    // Accept only canonical Unix milliseconds, with no duplicate or additional parameters.
+    const match = /^\/api\/snapshot\?from=(0|[1-9]\d{0,15})&until=([1-9]\d{0,15})$/.exec(path);
+    if (!match) return;
+    const from = Number(match[1]), until = Number(match[2]);
+    if (Number.isSafeInteger(from) && Number.isSafeInteger(until) && until > from && until - from <= 86400000)
+      return {window:"detail", from, until};
+  }
+  return {enqueue, resolve};
 }
 
 async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, refresh: ReturnType<typeof createRefresh>) {
@@ -170,12 +200,12 @@ async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, 
     return res.writeHead(403).end();
   if (req.method !== "GET") return res.writeHead(405, {Allow:"GET"}).end();
 
-  const window = refresh.targets.get(req.url ?? "");
-  if (req.url === api || window) {
+  const target = refresh.resolve(req.url ?? "");
+  if (req.url === api || target) {
     const actual = Buffer.from(headers.authorization?.[0] ?? "");
     if (headers.authorization?.length !== 1 || actual.length !== auth.length || !timingSafeEqual(actual, auth))
       return res.writeHead(401).end();
-    return refresh.enqueue(res, window);
+    return refresh.enqueue(res, target);
   }
 
   // Match the raw request target. Never resolve a user-supplied path or query.
@@ -192,12 +222,13 @@ async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, 
 }
 
 /** Start the read-only loopback UI. Share the URL only with trusted users. Stop with server.close(). */
-export async function startWorkbench({read, rates, demo=false, port=0}: WorkbenchOptions) {
+export async function startWorkbench({read, summary, rates, demo=false, port=0}: WorkbenchOptions) {
   if (typeof read !== "function" || typeof demo !== "boolean" ||
+      (summary !== undefined && typeof summary !== "function") ||
       !Number.isInteger(port) || port < 0 || port > 65535 ||
       (rates !== undefined && (typeof rates !== "string" || !rates || rates.includes("\0"))))
     throw new TypeError("Invalid workbench options");
-  return listen({read, rates, demo, port});
+  return listen({read, summary, rates, demo, port});
 }
 
 /** @internal CLI journal mode has no window parameter. */
