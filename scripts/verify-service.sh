@@ -27,3 +27,23 @@ env -i PATH="$PATH" HOME="$work/home" node -e '
   if (result.samples.length !== 7 || result.metering !== "simulated") process.exit(1)
   console.log(result.text)
 ' "$work/result.json"
+run_local context -- --json --save "$work/analysis" > "$work/context.json"
+env -i PATH="$PATH" HOME="$work/home" node_modules/.bin/seikotrace context \
+  "$work/analysis/baseline.jsonl" --json > "$work/replay.json"
+env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" <<'NODE'
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+const path = process.argv[2]
+const raw = readFileSync(path+"/context.json","utf8")
+const result = JSON.parse(raw)
+const {before,after} = result.comparison
+assert.deepEqual(before,JSON.parse(readFileSync(path+"/replay.json","utf8")))
+assert.equal(raw,readFileSync(path+"/analysis/context.json","utf8"))
+assert.doesNotMatch(raw,/fixture-|traceId|toolId|growthBytes|limitBytes/)
+assert.deepEqual([before.ok,after.ok,before.runs,after.runs],[6,6,9,9])
+assert.deepEqual([before.reviewBytes,after.reviewBytes],[171444,1185])
+assert.deepEqual([before.tools[0].fields[0].reviewCompactBytes,after.tools[0].fields[0].reviewCompactBytes],[171336,885])
+assert.equal(result.regression.verdict,"regression")
+assert.equal(result.comparison.verdict,"observed")
+console.log("context checks passed · 21 runs · packed CLI replay matched")
+NODE
