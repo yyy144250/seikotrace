@@ -17,10 +17,13 @@ from time import time_ns
 from .contract import parse_context_record
 from .cost import _rates as validate_rates
 from .journal import Journal, JournalError, _unique_keys
+from .summary import parse_summary, valid_window
 
 
 _WEB = Path(__file__).with_name("web")
 _WINDOWS = {"1h": 3_600_000, "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000}
+_STEPS = {"1h": 300_000, "24h": 3_600_000, "7d": 3_600_000, "30d": 86_400_000}
+_DETAIL = re.compile(r"/api/snapshot\?from=(0|[1-9][0-9]{0,15})&until=([1-9][0-9]{0,15})")
 _MAX_RECORDS = 10_000
 _MAX_BYTES = 32 * 1024 * 1024
 _MAX_RATES = 1024 * 1024
@@ -176,6 +179,10 @@ class _Handler(BaseHTTPRequestHandler):
             window = self.path.partition("=")[2]
             if window in _WINDOWS:
                 return self._snapshot(window)
+        if self.server.summary is not None and (match := _DETAIL.fullmatch(self.path)):
+            start, until = map(int, match.groups())
+            if valid_window(start, until) and until - start <= _WINDOWS["24h"]:
+                return self._snapshot("detail", (start, until))
         if self.path in ("/", "/index.html"):
             asset, mime = _WEB / "index.html", "text/html"
         elif re.fullmatch(r"/[a-z][a-z0-9-]*\.(js|css)", self.path):
@@ -191,26 +198,15 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(404)
         self._send(200, data, mime)
 
-    def _snapshot(self, window):
+    def _snapshot(self, window, bounds=None):
         auth = self.headers.get_all("Authorization", [])
         if (len(auth) != 1 or not auth[0].isascii()
                 or not secrets.compare_digest(auth[0], "Bearer " + self.server.token)):
             return self._send(401)
         # Serialize refreshes so concurrent tabs do not multiply the memory bound.
         with self.server.refresh:
-            source = b""
-            if window is None:
-                rows = _journal_rows(self.server.paths)
-            else:
-                until = time_ns() // 1_000_000
-                start = until - _WINDOWS[window]
-                rows = _source_rows(self.server.read, start, until)
-                source = b',"source":' + _json({"window": window, "from": start, "until": until})
             try:
-                # Only hold serialized rows, and send nothing until all inputs validate.
-                body = b"".join((b'{"version":1,"records":[', _records(rows),
-                                 b'],"rates":', _json(_read_rates(self.server.rates)),
-                                 b',"demo":', _json(self.server.demo), source, b'}'))
+                body = self._body(window, bounds)
             except _SnapshotError as exc:
                 error = {"error": str(exc)}
                 if window is not None:
@@ -218,13 +214,41 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(422, _json(error), "application/json")
             self._send(200, body, "application/json")
 
+    def _body(self, window, bounds):
+        source = b""
+        if window is None:
+            rows = _journal_rows(self.server.paths)
+        else:
+            if bounds is None:
+                until = time_ns() // 1_000_000
+                start = until - _WINDOWS[window]
+            else:
+                start, until = bounds
+            query = {"window": window, "from": start, "until": until}
+            if self.server.summary is not None and bounds is None:
+                rates = _read_rates(self.server.rates)
+                step = _STEPS[window]
+                try:
+                    raw = self.server.summary(start_ms=start, end_ms=until, step_ms=step, rates=rates)
+                    summary = parse_summary(raw, start, until, step)
+                except Exception:
+                    raise _SnapshotError("source") from None
+                return _json(dict(version=2, demo=self.server.demo, source=query, **summary))
+            rows = _source_rows(self.server.read, start, until)
+            source = b',"source":' + _json(query)
+        # Only hold serialized rows, and send nothing until all inputs validate.
+        return b"".join((b'{"version":1,"records":[', _records(rows),
+                         b'],"rates":', _json(_read_rates(self.server.rates)),
+                         b',"demo":', _json(self.server.demo), source, b'}'))
+
 
 class _Server(ThreadingHTTPServer):
     # Let server_close drain active responses before the CLI exits.
     daemon_threads = False
 
-    def __init__(self, paths=(), *, read=None, rates=None, port=0, demo=False):
+    def __init__(self, paths=(), *, read=None, summary=None, rates=None, port=0, demo=False):
         self.read = read
+        self.summary = summary
         self.paths = () if read is not None else tuple(map(Path, paths)) or (Path("seikotrace.jsonl"),)
         self.rates = rates
         self.demo = demo
@@ -243,26 +267,33 @@ def serve(paths, *, rates, port, demo):
     _serve(_Server(paths, rates=rates, port=port, demo=demo))
 
 
-def serve_workbench(read, *, rates=None, port=0, demo=False):
+def serve_workbench(read, *, summary=None, rates=None, port=0, demo=False):
     """Serve a caller-owned data source on loopback in the foreground.
 
-    Call from the main thread. Each authorized refresh invokes the synchronous
+    Call from the main thread. By default authorized refreshes invoke synchronous
     read(*, start_ms, end_ms, limit) on a request thread. Acquire a connection
     there and yield v1 context dicts for start_ms <= run.startedAt < end_ms
     (Unix milliseconds). Use the supplied limit of 10,001 to expose overflow.
     Scope access in your query and set a database timeout. Reads are serialized.
 
+    For larger histories pass summary(*, start_ms, end_ms, step_ms, rates).
+    This synchronous callback returns a scope and sparse UTC buckets for the
+    overview. The reader then serves only selected ranges up to 24 hours.
+    Both callbacks must enforce the same permissions and fixed scope.
+
     Pass a local price-list path as rates. The printed URL grants read access.
     Stop with Ctrl+C or SIGTERM. Active reads drain before this function returns.
     """
-    if not callable(read) or iscoroutinefunction(read) or isasyncgenfunction(read):
-        raise TypeError("Expected a synchronous reader")
+    for callback in (read,) if summary is None else (read, summary):
+        if (not callable(callback) or iscoroutinefunction(callback) or isasyncgenfunction(callback)
+                or iscoroutinefunction(callback.__call__) or isasyncgenfunction(callback.__call__)):
+            raise TypeError("Expected a synchronous reader")
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("Expected a port from 0 to 65535")
     if type(demo) is not bool:
         raise TypeError("Expected a boolean demo flag")
     path = None if rates is None else Path(rates)
-    _serve(_Server(read=read, rates=path, port=port, demo=demo))
+    _serve(_Server(read=read, summary=summary, rates=path, port=port, demo=demo))
 
 
 def _serve(server):
