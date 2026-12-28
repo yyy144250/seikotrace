@@ -154,3 +154,75 @@ test("comparison requires two independent runs, explicit consent and sufficient 
   click("#confirm");
   assert.ok(root.querySelector("[data-verdict=regression]"));
 });
+
+test("optional refresh skips inspection, avoids overlap and preserves the query",async()=>{
+  let reads=0,tick,done,closed;
+  const {root,click,dom}=await mount(()=>++reads===2?new Promise(resolve=>{done=resolve;}):data());
+  dom.window.setInterval=(fn,period)=>{tick=fn;assert.equal(period,15000);return 7;};
+  dom.window.clearInterval=id=>{closed=id;};
+  assert.equal(root.querySelector("#auto").getAttribute("aria-pressed"),"false");
+  click("#auto");
+  await tick(); // jsdom has a hidden document
+  assert.equal(reads,1);
+  Object.defineProperty(dom.window.document,"hidden",{value:false});
+  const pending=tick();
+  await tick();
+  assert.equal(reads,2);
+  click(".column");
+  done(data([]));
+  await pending;
+  await tick();
+  assert.equal(reads,2);
+  assert.ok(root.querySelector("#back"));
+  click("[data-page=compare]");
+  await tick();
+  assert.equal(reads,2);
+  click("[data-page=runs]");
+  const q=root.querySelector("#query");
+  q.value="lookup";
+  q.dispatchEvent(new dom.window.Event("input",{bubbles:true}));
+  await tick();
+  assert.equal(reads,2);
+  root.querySelector("#query").blur();
+  await tick();
+  assert.equal(reads,3);
+  assert.equal(root.querySelector("#query").value,"lookup");
+  click("#auto");
+  assert.equal(closed,7);
+});
+
+test("cache bypass and fields sampled only in partial runs never imply zero waste or savings",async()=>{
+  const old=structuredClone(fixture),next=structuredClone(fixture);
+  delete old.flow.sources[0].fields;
+  next.run.traceId="c".repeat(32);
+  next.run.spans.push({...next.run.spans[2],id:"d".repeat(16),usage:{input:0,output:0}});
+  next.flow.localHits=1;
+  const {root,click,dom}=await mount(()=>({...data([old,next]),rates}));
+  click("[data-page=context]");
+  assert.match(root.textContent,/1 \/ 2/);
+  assert.equal(root.querySelector("tbody tr td:last-child").textContent,"—");
+  click("[data-page=compare]");
+  for (const [id,item] of [["before",old],["after",next]]) {
+    const el=root.querySelector("#"+id);
+    el.value=item.run.traceId;
+    el.dispatchEvent(new dom.window.Event("change",{bubbles:true}));
+  }
+  click("#confirm");
+  assert.ok(root.querySelector("[data-verdict=inconclusive]"));
+  assert.equal(root.querySelectorAll(".tool-delta").length,0);
+  for (const el of root.querySelectorAll("tbody td:last-child")) assert.equal(el.textContent,"—");
+});
+
+test("context capacity limits leave the time filter and cost analysis usable",async()=>{
+  const rows=Array.from({length:4097},(_,i)=>{
+    const r=structuredClone(fixture);
+    r.run.traceId=(i+1).toString(16).padStart(32,"0");
+    r.run.spans[1].name=r.flow.sources[0].name="lookup"+i;
+    return r;
+  });
+  const {root,click}=await mount(()=>data(rows));
+  assert.match(root.textContent,/范围过大/);
+  assert.ok(root.querySelector(".range"));
+  click("[data-page=cost]");
+  assert.match(root.textContent,/8,194|8194/);
+});

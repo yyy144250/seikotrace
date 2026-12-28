@@ -34,8 +34,8 @@ export function runs({records},state,rates) {
   return html`<section class="panel">
     <div class="filters">
       <label class="search">${icon("search")}<input id="query" type="search" aria-label="搜索运行" placeholder="运行编号、模型、工具或步骤" value="${query}" maxlength="128"></label>
-      <select id="status" aria-label="业务结果">${options([all,...Object.entries(labels)],status)}</select>
-      <select id="order" aria-label="排序">${options([["time","最新开始"],["duration","耗时最长"]],order)}</select>
+      <div class="pick"><select id="status" aria-label="业务结果">${options([all,...Object.entries(labels)],status)}</select>${icon("down")}</div>
+      <div class="pick"><select id="order" aria-label="排序">${options([["time","最新开始"],["duration","耗时最长"]],order)}</select>${icon("down")}</div>
     </div>
     ${total ? runList(filtered.slice(page*pageSize,(page+1)*pageSize),rates) : empty("没有匹配的运行","检查关键词和业务结果筛选。")}
     <div class="between footer"><span class="caption">共 ${total} 次运行 · * 表示部分计量或计价</span>

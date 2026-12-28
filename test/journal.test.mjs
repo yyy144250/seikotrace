@@ -109,6 +109,20 @@ test("strictly validates each line without exposing paths, payloads or parser er
     {message:"Invalid journal report"});
 });
 
+test("rejects duplicate JSON keys before accepting a journal record", async t => {
+  const path = await fixture(t);
+  const row = contextRecord(await sample("stage:read"));
+  const text = JSON.stringify(row);
+  const escaped = text.replace('"name":', '"na\\u006de":');
+  await writeFile(path, escaped + "\n", {mode:0o600});
+  assert.deepEqual(await Array.fromAsync(createJournal(path).read()), [row]);
+  for (const bad of [text.replace('"version":1', '"version":2,"version":1'),
+                     text.replace('"name":', '"na\\u006de":"private","name":')]) {
+    await writeFile(path, bad + "\n");
+    await assert.rejects(createJournal(path).read().next(), {message:"Invalid journal record at line 1"});
+  }
+});
+
 test("rejects unsafe files on read and append without changing their contents", async t => {
   const path = await fixture(t);
   const report = await sample();

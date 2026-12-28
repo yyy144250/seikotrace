@@ -69,11 +69,12 @@ def _observe(result: dict, tools: dict, run: dict, flow: dict) -> None:
         # Compact JSON field sizes are independent of the original UTF-8 sizes.
         for field in src.get("fields", ()):
             key, length = field["name"], field["bytes"]
-            item = row["fields"].setdefault(key, dict(name=key, runs=0, outputs=0,
+            item = row["fields"].setdefault(key, dict(name=key, runs=0, eligibleRuns=0, outputs=0,
                 compactBytes=0, sentCompactBytes=0, reviewCompactBytes=0))
             if (name, key) not in sampled:
                 sampled.add((name, key))
                 item["runs"] += 1
+                item["eligibleRuns"] += int(complete)
             item["outputs"] += 1
             item["compactBytes"] += length
             item["sentCompactBytes"] += length * copies

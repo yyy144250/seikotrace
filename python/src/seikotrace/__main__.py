@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import re
+import sys
 from pathlib import Path
 
 from . import Journal, JournalError, analyze_context, compare_context
@@ -89,21 +91,32 @@ def main(argv=None):
             cmd.add_argument("after")
         cmd.add_argument("--rates", type=Path, help="local price list in USD per million tokens")
         cmd.add_argument("--json", action="store_true")
-    ui = commands.add_parser("ui", help="serve the local workbench on 127.0.0.1")
+    ui = commands.add_parser("ui", help="serve the local workbench on 127.0.0.1",
+                             allow_abbrev=False, exit_on_error=False)
     ui.add_argument("files", nargs="*", metavar="FILE", type=Path, help="default: ./seikotrace.jsonl")
-    ui.add_argument("--rates", type=Path, help="local price list in USD per million tokens")
-    ui.add_argument("--port", type=int, default=0, help="listen port (default: automatic)")
-    ui.add_argument("--demo", action="store_true", help="label the supplied measurements as demo data")
-    args = parser.parse_args(argv)
-    if args.command == "ui":
+    ui.add_argument("--rates", type=Path, action="append", default=[], help="local price list in USD per million tokens")
+    ui.add_argument("--port", action="append", default=[], help="listen port (default: automatic)")
+    ui.add_argument("--demo", action="count", default=0, help="label the supplied measurements as demo data")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "ui":
         from .ui import serve
 
-        if not 0 <= args.port <= 65535:
-            parser.error("Expected a port from 0 to 65535")
+        # Accept files between flags. Never echo private paths or invalid values.
         try:
-            return serve(args.files, rates=args.rates, port=args.port, demo=args.demo)
+            args, unknown = ui.parse_known_intermixed_args(argv[1:])
+        except argparse.ArgumentError:
+            ui.error("Invalid workbench arguments")
+        if unknown or len(args.rates) > 1 or len(args.port) > 1 or args.demo > 1:
+            ui.error("Invalid workbench arguments")
+        port = args.port[0] if args.port else "0"
+        if not re.fullmatch("[0-9]{1,5}", port) or int(port) > 65535:
+            ui.error("Expected a port from 0 to 65535")
+        try:
+            return serve(args.files, rates=args.rates[0] if args.rates else None,
+                         port=int(port), demo=bool(args.demo))
         except OSError:
             parser.error("Could not start the local workbench")
+    args = parser.parse_args(argv)
     try:
         rates = _rates(args.rates)
         if args.command == "summary":

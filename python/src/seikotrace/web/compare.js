@@ -28,7 +28,7 @@ function comparison(before,after,rates) {
   const [title,note]=messages[verdict];
   const a=m.before,b=m.after;
   const row=(name,x,y,d,format)=>html`<tr><td>${name}</td><td>${format(x)}</td><td>${format(y)}</td>
-      <td><b>${delta(d,format)}</b></td></tr>`;
+      <td><b>${hit?"—":delta(d,format)}</b></td></tr>`;
   return html`<section class="panel result" data-verdict="${verdict}">
     <h2>${title}</h2>
     <p class="caption">${note}${issues.length?issues.join(" · "):""}</p>

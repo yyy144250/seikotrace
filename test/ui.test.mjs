@@ -128,6 +128,11 @@ test("ui validates all journals and current prices before sending any rows", asy
     await writeFile(prices, JSON.stringify(data));
     await snapshot("rates");
   }
+  const raw = JSON.stringify(rates);
+  for (const data of ["\uFEFF" + raw, raw.replace('"input":2', '"input":2,"in\\u0070ut":0')]) {
+    await writeFile(prices, data);
+    await snapshot("rates");
+  }
   await truncate(prices, 1024 * 1024 + 1);
   await snapshot("limit");
   await writeFile(prices, "[]");

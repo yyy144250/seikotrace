@@ -10,7 +10,7 @@ test("do not impute unsampled values or count other tool names in a field total"
     record({text,fields,copies:2}),record({text}),record({text,fields,error:true}),record({text,fields,tool:"other"})
   ]));
   const [read,other] = summary.tools;
-  assert.deepEqual(read.fields[0],{name:"a",runs:2,outputs:2,compactBytes:16,sentCompactBytes:48,reviewCompactBytes:24});
+  assert.deepEqual(read.fields[0],{name:"a",runs:2,eligibleRuns:1,outputs:2,compactBytes:16,sentCompactBytes:48,reviewCompactBytes:24});
   assert.equal(read.outputs,3);
   assert.equal(other.fields[0].reviewCompactBytes,8);
   assert.doesNotMatch(JSON.stringify(summary),/private|中文|payload|traceId|toolId/);

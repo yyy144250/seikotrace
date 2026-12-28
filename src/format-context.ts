@@ -32,7 +32,8 @@ export function formatContext(s: ContextSummary, limit = 5): string {
       `   可核对的 ${p.eligibleRuns} 次运行中有 ${tool.affectedRuns} 次重复，共 ${n(tool.reviewBytes)} 字节`,
       `   每次重复量中位数 ${n(p.p50Bytes!)} · P95 ${n(p.p95Bytes!)} · 峰值 ${n(p.peakBytes!)} 字节`);
     for (const f of tool.fields.slice(0,3)) {
-      lines.push(`   ${f.name} 采样 ${f.outputs}/${tool.outputs} 份 · 重复部分的紧凑 JSON 值共 ${n(f.reviewCompactBytes)} 字节`);
+      const note = f.eligibleRuns ? `重复部分的紧凑 JSON 值共 ${n(f.reviewCompactBytes)} 字节` : "缺少完整样本";
+      lines.push(`   ${f.name} 采样 ${f.outputs}/${tool.outputs} 份 · ${note}`);
     }
     lines.push("   " + tool.recommendation);
   }

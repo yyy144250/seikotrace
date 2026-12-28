@@ -4,6 +4,8 @@ export interface FieldContext {
   name: string;
   /** Distinct runs and tool outputs in which this field was actually sampled. */
   runs: number;
+  /** Runs with both this field sampled and complete outbound evidence. */
+  eligibleRuns: number;
   outputs: number;
   compactBytes: number;
   sentCompactBytes: number;
@@ -35,9 +37,10 @@ export class FieldTotals {
         let row = fields.get(f.name);
         if (!row) {
           const prior = this.data.get(s.name)?.get(f.name);
-          row = prior ? {...prior} : {name:f.name,runs:0,outputs:0,compactBytes:0,sentCompactBytes:0,reviewCompactBytes:0};
+          row = prior ? {...prior} : {name:f.name,runs:0,eligibleRuns:0,outputs:0,compactBytes:0,sentCompactBytes:0,reviewCompactBytes:0};
           if (!prior) added++;
           row.runs++;
+          if (complete) row.eligibleRuns++;
           fields.set(f.name,row);
         }
         row.outputs++;

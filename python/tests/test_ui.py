@@ -3,10 +3,11 @@ import json
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import closing, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import patch
 
 from seikotrace import Journal, ui
@@ -101,7 +102,9 @@ class WorkbenchTests(unittest.TestCase):
     def test_rates_do_not_leak(self):
         self.start(self.a, rates=self.rates)
         self.snapshot("rates")
-        for bad in ("PRIVATE", json.dumps([dict(RATES[0], secret="PRIVATE")]),
+        raw = json.dumps(RATES)
+        for bad in ("PRIVATE", "\ufeff" + raw, raw.replace('"input": 2', '"input":2,"in\\u0070ut":0'),
+                    json.dumps([dict(RATES[0], secret="PRIVATE")]),
                     json.dumps(RATES * 2), json.dumps([dict(RATES[0], input=-1)])):
             self.rates.write_text(bad, encoding="utf-8")
             self.snapshot("rates")
@@ -134,6 +137,28 @@ class WorkbenchTests(unittest.TestCase):
         self.start(*([self.a] * 17))
         self.snapshot("limit")
 
+    def test_close_waits_for_active_snapshot(self):
+        self.start(self.a)
+        entered, release = Event(), Event()
+
+        def paused(paths):
+            entered.set()
+            release.wait(5)
+            return b""
+
+        with patch.object(ui, "_records", paused), ThreadPoolExecutor(2) as pool:
+            response = pool.submit(self.snapshot)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.server.shutdown()
+                closed = pool.submit(self.server.server_close)
+                with self.assertRaises(TimeoutError):
+                    closed.result(0.1)
+            finally:
+                release.set()
+            self.assertEqual(response.result(5)["records"], [])
+            closed.result(5)
+
     def test_cli(self):
         with patch.object(ui._Server, "serve_forever", autospec=True) as run:
             with redirect_stdout(io.StringIO()) as out:
@@ -141,9 +166,14 @@ class WorkbenchTests(unittest.TestCase):
             self.assertRegex(out.getvalue(), r"^http://127\.0\.0\.1:\d+/#([0-9a-f]{64})\n$")
             self.assertEqual(run.call_args.args[0].paths, (Path("seikotrace.jsonl"),))
             with redirect_stdout(io.StringIO()):
-                main(["ui", str(self.a), str(self.b), "--rates", str(self.rates), "--demo"])
+                main(["ui", str(self.a), "--rates", str(self.rates), str(self.b), "--demo"])
             server = run.call_args.args[0]
             self.assertEqual((server.paths, server.rates, server.demo), ((self.a, self.b), self.rates, True))
-        for port in ("-1", "65536", "x"):
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                main(["ui", "--port", port])
+        with patch.object(ui, "serve") as serve:
+            for flags in (["--port", "-1"], ["--port", "65536"], ["--port", "PRIVATE"],
+                          ["--rates"], ["--rates", "PRIVATE", "--rates", "other"], ["--demo", "--demo"],
+                          ["--port", "1", "--port", "2"], ["--rat", "PRIVATE"], ["--PRIVATE"]):
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    main(["ui", *flags])
+                self.assertNotIn("PRIVATE", err.getvalue())
+            serve.assert_not_called()

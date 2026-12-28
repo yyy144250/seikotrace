@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { finished } from "node:stream/promises";
 import { validateRates, type Rate } from "./cost.js";
-import { createJournal } from "./journal.js";
+import { createJournal, parseLocalJSON } from "./journal.js";
 
 const host = "127.0.0.1";
 const maxBytes = 32 * 1024 * 1024;
@@ -49,7 +49,7 @@ async function readRegular(path: string | URL, limit?: number) {
 async function readRates(path: string): Promise<Rate[]> {
   try {
     const bytes = await readRegular(path, maxRates);
-    const rates: Rate[] = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
+    const rates = parseLocalJSON(bytes) as Rate[];
     validateRates(rates);
     // validateRates checks all five required fields, but permits additional metadata.
     if (rates.some(row => Object.keys(row).length !== 5)) throw new SnapshotError("rates");

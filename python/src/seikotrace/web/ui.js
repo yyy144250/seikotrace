@@ -7,7 +7,7 @@ const entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
 function render(value) {
   if (value instanceof Fragment) return value.markup;
   if (Array.isArray(value)) return value.map(render).join("");
-  if (value == null || value === false) return "";
+  if (value == null) return "";
   return String(value).replace(/[&<>"']/g, c=>entities[c]);
 }
 export function html(parts,...args) {

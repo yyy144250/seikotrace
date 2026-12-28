@@ -80,7 +80,9 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
     const models = run.spans.filter(s=>s.kind === "model");
     const gaps = events.reduce((n,e)=>n+e.unknown,0);
     const observed = !!events.length;
-    const complete = observed && !!flow.transport && !flow.dropped && !run.dropped && !gaps &&
+    // A local cache hit bypasses the observed transport. Preserve raw counts but
+    // don't treat this run as complete evidence for a context optimization.
+    const complete = observed && !!flow.transport && !flow.localHits && !flow.dropped && !run.dropped && !gaps &&
       models.every(m=>m.status === "ok") &&
       events.length === flow.transport.attempts && flow.transport.errors === 0 &&
       !transportGap(flow, models.length, models.filter(m=>m.status==="error").length);

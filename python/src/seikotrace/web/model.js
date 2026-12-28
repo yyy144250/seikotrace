@@ -24,11 +24,14 @@ export function snapshot(data) {
   return {groups, demo:data.demo, rates:data.rates, count:traces.size};
 }
 
-export function report(records, rates) {
-  const metrics = summarize(records.map(r=>r.run),rates);
-  const context = analyzeContext(records);
-  const localHits = records.reduce((n,r)=>n+(r.flow.localHits || 0),0);
-  return {records, metrics, context, localHits};
+export function report(records, rates, {cost=true,context=true}={}) {
+  const data={records};
+  if (cost) data.metrics = summarize(records.map(r=>r.run),rates);
+  if (context) {
+    data.context = analyzeContext(records);
+    data.localHits = records.reduce((n,r)=>n+(r.flow.localHits || 0),0);
+  }
+  return data;
 }
 
 export function windowed(group, days, now=Date.now()) {

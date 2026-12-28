@@ -29,8 +29,26 @@ const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"
   <circle fill="#a2f6d7" cx="24" cy="10" r="2"/></svg>SeikoTrace</div>`;
 
 export function start(root, read) {
+  const doc=root.ownerDocument, win=doc.defaultView;
+  let timer=null;
   const state={page:"overview",scope:null,days:0,series:"tokens",dimension:"models",...defaults()};
   let db, updated, error="", busy=false;
+  const inspecting=()=>state.detail || state.page==="compare";
+  const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary") ||
+    root.querySelector("details[open]") || win.getSelection()?.type==="Range";
+  function body(page,rows) {
+    if (!rows.length) return empty("当前范围没有运行","试试选择全部时间。");
+    try {
+      const data=report(rows,db.rates,{
+        cost:page===overview || page===cost,
+        context:page===overview || page===contextPage,
+      });
+      return page(data,state,db.rates);
+    } catch(e) {
+      if (e instanceof RangeError) return empty("当前统计范围过大","缩短时间范围或拆分日志后重试。仍可切换到运行记录查看单次详情。");
+      throw e;
+    }
+  }
   function content() {
     if(!db) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
     if (!db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
@@ -42,7 +60,7 @@ export function start(root, read) {
       <div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div></div>
       <div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
         html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div></div>
-      ${rows.length ? page(["runs","compare"].includes(state.page)?{records:rows}:report(rows,db.rates),state,db.rates) : empty("当前范围没有运行","试试选择全部时间。")}`;
+      ${body(page,rows)}`;
   }
   function draw() {
     let view;
@@ -54,26 +72,42 @@ export function start(root, read) {
       </select>${icon("down")}</div>` : ""}
       <div class="spacer"></div>
       ${db?.demo?html`<span class="demo">模拟计量</span>`:""}
-      <span class="source">${error?"读取异常":"本机日志"}${updated?" · "+timestamp(updated,false):""}</span>
+      <span class="source" role="status">${error?"读取异常":"本机日志"}${updated?" · "+timestamp(updated,false):""}</span>
+      <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒重读日志，查看详情、对比或编辑时暂停">
+        ${timer===null?"自动刷新":inspecting()?"已暂停":"每 15 秒"}</button>
       <button class="square" id="refresh" title="刷新日志" aria-label="刷新日志" ${busy?"disabled":""}>${icon("refresh")}</button>
     </div>
     <nav class="wrap" aria-label="工作台">${Object.entries(pages).map(([key,[name]])=>html`<button data-page="${key}" aria-current="${key===state.page?"page":"false"}">${icon(key)}${name}</button>`)}</nav></header>
     <main class="wrap">${error?html`<div role="alert">${updated?"当前仍显示上次读取的记录。":""}${errors[error] || errors.format}</div>`:""}${view}</main>`;
   }
-  async function refresh() {
-    if (busy) return;
+  async function refresh(auto=false) {
+    if (busy || auto && paused()) return;
     busy=true;
-    draw();
+    if (!db) draw();
+    else root.querySelector("#refresh").disabled=true;
     try {
-      const next=snapshot(await read());
+      const data=await read();
+      if (auto && (timer===null || paused())) return;
+      const next=snapshot(data);
       db=next;
       state.confirmed=false;
       if (!db.groups.has(state.scope)) Object.assign(state,defaults(),{scope:db.groups.keys().next().value});
       updated=Date.now();
       error="";
-    } catch(e) { error=Object.hasOwn(errors,e.message)?e.message:"network"; }
-    busy=false;
+    } catch(e) {
+      if (auto && (timer===null || paused())) return;
+      error=Object.hasOwn(errors,e?.message)?e.message:"network";
+    } finally {
+      busy=false;
+      root.querySelector("#refresh").disabled=false;
+    }
+    const active=doc.activeElement;
     draw();
+    if (active?.id) {
+      const field=doc.getElementById(active.id);
+      field?.focus({preventScroll:true});
+      if (field?.type==="search") field.setSelectionRange(active.selectionStart,active.selectionEnd);
+    }
   }
   root.addEventListener("change",e=>{
     const {id,value}=e.target;
@@ -97,7 +131,6 @@ export function start(root, read) {
   root.addEventListener("input",search);
   root.addEventListener("compositionend",search);
   let prior, scroll=0;
-  const win=root.ownerDocument.defaultView;
   function back() {
     state.detail=null;
     draw();
@@ -111,12 +144,20 @@ export function start(root, read) {
     const el=e.target.closest("button") || e.target.closest("tr[data-run]");
     if(!el) return;
     if(el.id==="refresh") return refresh();
+    if(el.id==="auto") {
+      if(timer===null) timer=win.setInterval(()=>refresh(true),15000);
+      else { win.clearInterval(timer); timer=null; }
+      draw();
+      root.querySelector("#auto").focus({preventScroll:true});
+      return;
+    }
     if(el.id==="back") return back();
     if(el.dataset.run) {
       state.detail=el.dataset.run;
       prior=`button[data-run="${state.detail}"]`;
       scroll=win.scrollY;
       draw();
+      if(scroll) win.scrollTo(0,0);
       root.querySelector("#back")?.focus();
       return;
     }
@@ -133,6 +174,12 @@ export function start(root, read) {
     else if (el.dataset.dimension) state.dimension=el.dataset.dimension;
     else return;
     draw();
+    if(page || el.dataset.side) {
+      if(win.scrollY) win.scrollTo(0,0);
+      root.querySelector("nav [aria-current=page]").focus({preventScroll:true});
+    }
+    else if (days) root.querySelector(".range [aria-pressed=true]")?.focus({preventScroll:true});
+    else if (series || el.dataset.dimension) root.querySelector("section .segment [aria-pressed=true]")?.focus({preventScroll:true});
   });
   return {ready:refresh(),refresh};
 }

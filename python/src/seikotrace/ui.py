@@ -173,6 +173,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class _Server(ThreadingHTTPServer):
+    # Let server_close drain active responses before the CLI exits.
+    daemon_threads = False
+
     def __init__(self, paths=(), *, rates=None, port=0, demo=False):
         self.paths = tuple(map(Path, paths)) or (Path("seikotrace.jsonl"),)
         self.rates = rates

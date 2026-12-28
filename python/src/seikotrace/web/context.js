@@ -36,7 +36,7 @@ function breakdown(t,records) {
       ${t.fields.length?html`<h3>已声明字段</h3><p class="caption">紧凑 JSON 值的近似大小，字段可能重叠，请勿相加。</p>
         <div class="tablewrap"><table><thead><tr><th>字段</th><th>随请求发送</th><th>重复待查</th></tr></thead>
         <tbody>${t.fields.map(f=>html`<tr><td><code>${f.name}</code></td><td>${bytes(f.sentCompactBytes)}</td>
-          <td>${eligible?bytes(f.reviewCompactBytes):"—"}</td></tr>`)}</tbody></table></div>`:""}
+          <td>${f.eligibleRuns?bytes(f.reviewCompactBytes):"—"}</td></tr>`)}</tbody></table></div>`:""}
     </section>
     <section class="panel"><h2>查看发送最多的运行</h2>
       <p class="caption">按该工具已匹配的字节数排序，含部分记录。点开看具体请求。</p>

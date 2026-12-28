@@ -34,7 +34,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual((result["reviewBytes"], result["sentBytes"]), (500, 600))
         tool, = result["tools"]
         field, = tool["fields"]
-        self.assertEqual(field, dict(name="rows", runs=1, outputs=1, compactBytes=90,
+        self.assertEqual(field, dict(name="rows", runs=1, eligibleRuns=1, outputs=1, compactBytes=90,
                                     sentCompactBytes=540, reviewCompactBytes=450))
         self.assertIn("同一次请求", tool["recommendation"])
         sample["flow"]["events"].reverse()
@@ -52,6 +52,7 @@ class AnalysisTests(unittest.TestCase):
         tool, = result["tools"]
         self.assertEqual((tool["runs"], tool["outputs"], tool["affectedRuns"]), (3, 2, 1))
         self.assertEqual(tool["fields"][0]["reviewCompactBytes"], 90)
+        self.assertEqual(tool["fields"][0]["eligibleRuns"], 1)
         self.assertEqual(result["metrics"]["coverage"], "unknown")
         self.assertEqual(analyze_context([])["tools"], [])
 
