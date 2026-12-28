@@ -1,6 +1,7 @@
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { transportGap } from "./flow.js";
 import { FieldTotals } from "./field-totals.js";
+import { repetitionProfile, nextStep } from "./patterns.js";
 import { validKey, validName } from "./wire.js";
 
 export interface ContextFilter {
@@ -26,12 +27,13 @@ export interface ToolContext {
   duplicateBytes: number;
   /** Repetition from fully observed, 2xx-only runs, not monetary savings. */
   reviewBytes: number;
+  reviewDuplicateBytes: number;
   affectedRuns: number;
 }
 
 function tool(name: string): ToolContext {
   return {name,runs:0,calls:0,repeatedCalls:0,outputs:0,preparedBytes:0,sentCopies:0,
-    sentBytes:0,firstSeenBytes:0,carriedBytes:0,duplicateBytes:0,reviewBytes:0,affectedRuns:0};
+    sentBytes:0,firstSeenBytes:0,carriedBytes:0,duplicateBytes:0,reviewBytes:0,reviewDuplicateBytes:0,affectedRuns:0};
 }
 
 function validate(f: ContextFilter) {
@@ -44,14 +46,19 @@ function validate(f: ContextFilter) {
     throw new TypeError("Invalid context filter");
 }
 
-// Only keep counters and deduplication keys. Never correlate tool content across runs.
+// Keep counters, bounded numeric observations and deduplication keys. Do not join content across runs.
 export function createContextAnalyzer(filter: ContextFilter = {}) {
+  if (!filter || typeof filter !== "object" || Array.isArray(filter) ||
+      ![Object.prototype,null].includes(Object.getPrototypeOf(filter))) throw new TypeError("Invalid context filter");
   const query = {...filter};
   validate(query);
   let scope: {app:string;environment:string;operation:string} | undefined;
   const traces = new Set<string>(), requests = new Set<string>();
   const tools = new Map<string,ToolContext>();
   const fields = new FieldTotals();
+  const amounts = new Map<string,number[]>();
+  let samples = 0;
+  const days = new Map<number,{dayStart:number;runs:number;completeRuns:number;reviewBytes:number;sentBytes:number}>();
   const totals = {runs:0, completeRuns:0, partialRuns:0, unobservedRuns:0, matchedRequests:0,
     unknownMessages:0, sentBytes:0, reviewBytes:0, ok:0, error:0, canceled:0, unknown:0};
   let first: number | null = null, last: number | null = null;
@@ -74,6 +81,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
     const gaps = events.reduce((n,e)=>n+e.unknown,0);
     const observed = !!events.length;
     const complete = observed && !!flow.transport && !flow.dropped && !run.dropped && !gaps &&
+      models.every(m=>m.status === "ok") &&
       events.length === flow.transport.attempts && flow.transport.errors === 0 &&
       !transportGap(flow, models.length, models.filter(m=>m.status==="error").length);
     const local = new Map<string, ToolContext>();
@@ -98,6 +106,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
     }
     // Limit unique labels and IDs, failing explicitly before mutating any counters.
     if (traces.size >= 100000 || requests.size + ids.length > 1000000 ||
+        samples + (complete ? local.size : 0) > 1000000 ||
         tools.size + [...local.keys()].filter(k=>!tools.has(k)).length > 4096 ||
         !Number.isSafeInteger(totals.sentBytes + bytes) || !Number.isSafeInteger(totals.unknownMessages + gaps))
       throw new RangeError("Context window too large");
@@ -117,6 +126,12 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
     totals.matchedRequests += events.length;
     totals.unknownMessages += gaps;
     totals.sentBytes += bytes;
+    const dayStart = startedAt - startedAt % 86400000;
+    const day = days.get(dayStart) ?? {dayStart,runs:0,completeRuns:0,reviewBytes:0,sentBytes:0};
+    day.runs++;
+    if (complete) day.completeRuns++;
+    day.sentBytes += bytes;
+    days.set(dayStart,day);
     for (const row of local.values()) {
       const acc = tools.get(row.name) ?? tool(row.name);
       acc.runs++;
@@ -124,6 +139,14 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
         "firstSeenBytes","carriedBytes","duplicateBytes"] as const) acc[k] += row[k];
       const review = complete ? row.carriedBytes + row.duplicateBytes : 0;
       if (review) acc.affectedRuns++;
+      if (complete) {
+        const values = amounts.get(row.name) ?? [];
+        values.push(review);
+        samples++;
+        amounts.set(row.name,values);
+        acc.reviewDuplicateBytes += row.duplicateBytes;
+      }
+      day.reviewBytes += review;
       acc.reviewBytes += review;
       totals.reviewBytes += review;
       tools.set(row.name,acc);
@@ -132,10 +155,16 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
   }
 
   function summary() {
-    const rows = Array.from(tools.values(),row=>({...row,fields:fields.list(row.name)})).sort((a,b)=>
+    const rows = Array.from(tools.values(),row=>{
+      const profile = repetitionProfile(amounts.get(row.name) ?? [], row.affectedRuns, row.reviewBytes);
+      const recommendation = nextStep(profile.pattern,row.reviewBytes-row.reviewDuplicateBytes,
+        row.reviewDuplicateBytes,row.repeatedCalls);
+      return {...row,profile,recommendation,fields:fields.list(row.name)};
+    }).sort((a,b)=>
       b.reviewBytes-a.reviewBytes || b.sentBytes-a.sentBytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return {version:1 as const, scope:scope ? {...scope} : null, filter:{...query},
-      firstStartedAt:first, lastStartedAt:last, ...totals, tools:rows};
+      firstStartedAt:first, lastStartedAt:last, ...totals, tools:rows,
+      days:Array.from(days.values(),d=>({...d})).sort((a,b)=>a.dayStart-b.dayStart)};
   }
   return {add, summary};
 }
