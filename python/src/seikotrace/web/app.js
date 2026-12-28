@@ -79,6 +79,7 @@ export function start(root, read) {
     return html`<div class="heading between"><div><h1>${title}</h1>
       ${app?html`<div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div>`:""}
       ${source?html`<div class="caption">${kind} · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
+      ${interval?html`<div class="caption">明细已重新查询，补录数据或价格变动可能影响结果。</div>`:""}
       </div>${range()}</div>
       ${summary && !db?trends(summary,state.trend,busy):db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
   }

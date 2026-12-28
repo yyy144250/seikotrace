@@ -51,6 +51,7 @@ test("million-run trend reads only a summary, separates unpriced calls and opens
   assert.equal(find("h1").textContent,"运行记录");
   assert.equal(find("[data-window]"),null);
   assert.match(find(".heading").textContent,/固定时段明细/);
+  assert.match(find(".heading").textContent,/明细已重新查询/);
   await click("button[data-run]");
   assert.equal(root.querySelectorAll(".turn").length,2);
   await click("#back");

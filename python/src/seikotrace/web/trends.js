@@ -84,8 +84,8 @@ export function trends(summary,key,busy) {
   return html`<div class="stats panel trend-stats">
     ${stat("trace","业务运行",headline(b.runs),html`成功 ${number(b.ok)} · 失败 ${number(b.error)}<br>取消 ${number(b.canceled)} · 未知 ${number(b.unknown)}`)}
     ${stat("chart","模型调用",headline(b.modelCalls),`${number(b.metered)} 次已报告用量`)}
-    ${stat("token",partial(b,b.metered)?"已计量 Token（部分）":"已报告 Token",b.metered?headline(b.input+b.output):"—",b.metered?html`输入 ${number(b.input)} · 输出 ${number(b.output)}
-      <br>其中缓存输入 ${b.cacheReports?number(b.cached):"—"}（${number(b.cacheReports)} 次报告）`:"暂无用量报告")}
+    ${stat("token",partial(b,b.metered)?"部分 Token":"已报告 Token",b.metered?headline(b.input+b.output):"—",b.metered?html`输入 ${number(b.input)} · 输出 ${number(b.output)}
+      <br>缓存输入 ${b.cacheReports?number(b.cached):"—"} · ${number(b.cacheReports)} 次`:"暂无用量报告")}
     ${stat("cost",partial(b,b.priced)?"已计价部分":"估算费用",money(b.costUsd),b.priced?`已计价 ${number(b.priced)} / ${number(b.modelCalls)} 次调用`:"未计价")}
   </div>
   ${b.dropped?html`<div class="notice">有 ${number(b.dropped)} 个步骤未记录，调用、用量与费用可能不完整。</div>`:""}

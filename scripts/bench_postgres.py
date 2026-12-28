@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from pg_scratch import database
 from seikotrace.postgres import PostgresStore
-from seikotrace.ui import _Server
+from seikotrace.ui import _Server, serve_workbench
 
 
 HOUR = 3_600_000
@@ -100,11 +100,15 @@ def plan(db, query, params):
     return scans
 
 
-def check_http(name, repeats, n, output):
+def viewer_store(name):
     def connect():
         return psycopg.connect(dbname=name, options="-c default_transaction_read_only=on -c statement_timeout=30000")
 
-    store = PostgresStore(connect, tenant=SCOPE[0], app=SCOPE[1], environment=SCOPE[2], name=SCOPE[3])
+    return PostgresStore(connect, tenant=SCOPE[0], app=SCOPE[1], environment=SCOPE[2], name=SCOPE[3])
+
+
+def check_http(name, repeats, n, output):
+    store = viewer_store(name)
     with TemporaryDirectory() as tmp:
         rates = Path(tmp) / "prices.json"
         rates.write_text(json.dumps(RATES))
@@ -193,9 +197,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=1_000_000)
     parser.add_argument("--repeat", type=int, default=30)
+    parser.add_argument("--ui", action="store_true", help="open an interactive workbench until Ctrl+C")
     parser.add_argument("--snapshot", help="write synthetic summary JSON for a UI check")
     args = parser.parse_args()
     if not 10_000 <= args.rows <= 2_000_000 or not 5 <= args.repeat <= 100:
         parser.error("Expected 10000..2000000 rows and 5..100 samples")
     with database() as name, psycopg.connect(dbname=name, autocommit=True) as db:
-        print(json.dumps(benchmark(db, name, args.rows, args.repeat, args.snapshot), indent=2))
+        print(json.dumps(benchmark(db, name, args.rows, args.repeat, args.snapshot), indent=2), flush=True)
+        if args.ui:
+            store = viewer_store(name)
+            with TemporaryDirectory() as tmp:
+                rates = Path(tmp) / "prices.json"
+                rates.write_text(json.dumps(RATES))
+                serve_workbench(store.read, summary=store.summary, rates=rates, demo=True)

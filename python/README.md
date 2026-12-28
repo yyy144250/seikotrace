@@ -8,6 +8,8 @@ Python 服务端本地统计 Agent 的用量、费用与工具结果携带量。
 
 已有存储可用 `from seikotrace.ui import serve_workbench`，在独立查看进程的主线程调用 `serve_workbench(read)`。每次刷新在请求线程执行同步回调 `read(*, start_ms, end_ms, limit)`。回调从授权范围返回 v1 字典迭代器，按运行开始时间过滤，单位毫秒，左闭右开。使用传入的 10,001 条上限，超过 10,000 条时页面会提示缩小范围。工作台不会自行寻找业务数据库。见仓库 docs/workbench.md 和 examples/sqlite-workbench/example.py。
 
+大规模历史可选用 `seikotrace.postgres.PostgresStore`。应用用 `on_run_end=store.append` 持续写入，独立只读进程用 `serve_workbench(store.read, summary=store.summary)` 查看趋势和单次详情。需另装 psycopg 3 并先执行迁移。见仓库 docs/postgres.md。
+
 ## 先跑两套独立应用
 
 在仓库根目录、macOS 或 Linux 上执行以下命令。需安装 uv，首次构建和安装框架依赖时需要包索引或已填充的缓存。
