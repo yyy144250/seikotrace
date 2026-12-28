@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { validateRates, type Metrics, type Rate } from "./cost.js";
 import { summarize } from "./cohort.js";
 import { Recorder } from "./recorder.js";
+import { langchain, type LangChainOptions } from "./langchain.js";
 import type { Flow, ToolContent } from "./flow.js";
 import { failure, validKey } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
@@ -23,6 +24,7 @@ export interface Options {
 export interface RunHandle {
   readonly traceId: string;
   setStatus(value: Status): void;
+  langchain(options: LangChainOptions): ReturnType<typeof langchain>;
 }
 
 export interface ModelHandle {
@@ -66,6 +68,7 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
     const handle: RunHandle = {
       traceId: recorder.run.traceId,
       setStatus: value => recorder.status(value),
+      langchain: options => langchain(recorder, {provider: options.provider, model: options.model}),
     };
     let value: T;
     try {
