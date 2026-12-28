@@ -23,4 +23,4 @@ Repository = "https://github.com/yyy144250/seikotrace"
 where = ["src"]
 
 [tool.setuptools.package-data]
-seikotrace = ["py.typed", "web/*.js", "web/*.css", "web/*.html"]
+seikotrace = ["py.typed", "postgres.sql", "web/*.js", "web/*.css", "web/*.html"]
