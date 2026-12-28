@@ -1,0 +1,17 @@
+[
+  [["version"], 2],
+  [["run","status"], "done"],
+  [["run","spans",0,"parentId"], "3333333333333333"],
+  [["run","spans",1,"outputBytes"], false],
+  [["run","spans",2,"usage","cached"], 101],
+  [["run","spans",2,"usage","input"], null],
+  [["run","spans",3,"id"], "3333333333333333"],
+  [["run","spans",3,"durationMs"], 10],
+  [["flow","transport","returned"],1],
+  [["flow","events",3,"requestIndex"],1],
+  [["flow","events",0,"modelId"],"1111111111111111"],
+  [["flow","sources",0,"name"], "unknown"],
+  [["flow","sources",0,"fields",0,"value"],"not-permitted"],
+  [["flow","sources",0,"sentRequests"],3],
+  [["flow","sources",0,"sentBytes"],36]
+]

@@ -14,3 +14,8 @@ __pycache__/
 .venv/
 artifacts/
 examples/langchain-service/comparison.json
+
+*.egg-info/
+python/build/
+*.whl
+*.pyc

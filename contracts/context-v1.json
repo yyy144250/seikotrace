@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "run": {
+    "version": 1, "app": "demo", "environment": "test", "name": "诊断",
+    "traceId": "00112233445566778899aabbccddeeff", "startedAt": 1700000000000,
+    "durationMs": 8, "status": "ok",
+    "spans": [
+      {"id":"1111111111111111","kind":"step","name":"check","status":"ok","startMs":0,"durationMs":8},
+      {"id":"2222222222222222","kind":"tool","name":"lookup","status":"ok","parentId":"1111111111111111","startMs":1,"durationMs":2,"repeated":false,"outputBytes":18},
+      {"id":"3333333333333333","kind":"model","name":"chat","status":"ok","parentId":"1111111111111111","startMs":3,"durationMs":2,"provider":"demo","model":"mini","usage":{"input":100,"cached":40,"output":10,"reasoning":2}},
+      {"id":"4444444444444444","kind":"model","name":"chat","status":"ok","parentId":"1111111111111111","startMs":5,"durationMs":2,"provider":"demo","model":"mini","usage":{"input":120,"cached":0,"output":12}}
+    ]
+  },
+  "flow": {
+    "version": 1, "dropped": 0,
+    "transport":{"attempts":2,"returned":2,"errors":0},
+    "sources":[
+      {"toolId":"2222222222222222","name":"lookup","bytes":18,"preparedCopies":2,"preparedRequests":2,"preparedBytes":36,"sentCopies":3,"sentRequests":2,"sentBytes":54,"fields":[{"name":"rows","bytes":9}]}
+    ],
+    "events":[
+      {"stage":"prepared","modelId":"3333333333333333","unknown":0,"toolIds":["2222222222222222"]},
+      {"stage":"sent","requestIndex":1,"httpStatus":200,"unknown":0,"toolIds":["2222222222222222"]},
+      {"stage":"prepared","modelId":"4444444444444444","unknown":0,"toolIds":["2222222222222222"]},
+      {"stage":"sent","requestIndex":2,"httpStatus":200,"unknown":0,"toolIds":["2222222222222222","2222222222222222"]}
+    ]
+  }
+}
