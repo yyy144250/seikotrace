@@ -13,3 +13,4 @@ export type { CaseRun, Comparison } from "./compare.js";
 export type { ToolFields, FieldSize } from "./fields.js";
 export { formatReport, formatComparison } from "./format.js";
 export { contextTimeline, type ContextTurn } from "./timeline.js";
+export { contextRecord, parseContextRecord, type ContextRecord } from "./context-record.js";
