@@ -111,3 +111,7 @@ for app do
     install -m 600 "$work/$app-$mode.jsonl" artifacts/python/
   done
 done
+
+if [ -n "${SEIKOTRACE_WORKBENCH_OUT:-}" ]; then
+  cp "$wheel" "$work"/*-cases.jsonl "$work/demo-rates.json" "$SEIKOTRACE_WORKBENCH_OUT/"
+fi

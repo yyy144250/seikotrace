@@ -49,3 +49,9 @@ assert.equal(result.regression.verdict,"regression")
 assert.equal(result.comparison.verdict,"observed")
 console.log("context checks passed · 21 runs · packed CLI replay matched")
 NODE
+
+# Let the workbench check reuse this exact package and its 21 recordings.
+if [ -n "${SEIKOTRACE_WORKBENCH_OUT:-}" ]; then
+  cp "$work"/seikotrace-*.tgz "$SEIKOTRACE_WORKBENCH_OUT/"
+  cp -R "$work/analysis" "$SEIKOTRACE_WORKBENCH_OUT/service"
+fi

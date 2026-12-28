@@ -26,6 +26,7 @@
     "build:engine": "node scripts/web-assets.mjs --sync",
     "test": "npm run build && node --test test/*.test.mjs",
     "verify": "npm test && sh scripts/verify-service.sh",
+    "verify:workbench": "npm run build && SEIKOTRACE_INTEROP=1 sh scripts/verify-workbench.sh && node scripts/verify-workbench-dom.mjs",
     "verify:interop": "npm run build && SEIKOTRACE_INTEROP=1 sh scripts/verify-python.sh",
     "prepack": "npm run build",
     "benchmark": "npm run build && node scripts/benchmark.mjs"
