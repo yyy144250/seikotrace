@@ -1,5 +1,6 @@
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { transportGap } from "./flow.js";
+import { FieldTotals } from "./field-totals.js";
 import { validKey, validName } from "./wire.js";
 
 export interface ContextFilter {
@@ -50,6 +51,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
   let scope: {app:string;environment:string;operation:string} | undefined;
   const traces = new Set<string>(), requests = new Set<string>();
   const tools = new Map<string,ToolContext>();
+  const fields = new FieldTotals();
   const totals = {runs:0, completeRuns:0, partialRuns:0, unobservedRuns:0, matchedRequests:0,
     unknownMessages:0, sentBytes:0, reviewBytes:0, ok:0, error:0, canceled:0, unknown:0};
   let first: number | null = null, last: number | null = null;
@@ -103,6 +105,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
       if (!Number.isSafeInteger((tools.get(row.name)?.preparedBytes ?? 0) + row.preparedBytes))
         throw new RangeError("Context window too large");
     }
+    fields.add(flow.sources, complete);
     scope ??= {app,environment,operation};
     traces.add(run.traceId);
     for (const id of ids) requests.add(id);
@@ -129,7 +132,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
   }
 
   function summary() {
-    const rows = Array.from(tools.values(),row=>({...row})).sort((a,b)=>
+    const rows = Array.from(tools.values(),row=>({...row,fields:fields.list(row.name)})).sort((a,b)=>
       b.reviewBytes-a.reviewBytes || b.sentBytes-a.sentBytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return {version:1 as const, scope:scope ? {...scope} : null, filter:{...query},
       firstStartedAt:first, lastStartedAt:last, ...totals, tools:rows};

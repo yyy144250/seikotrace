@@ -15,3 +15,4 @@ export { formatReport, formatComparison } from "./format.js";
 export { contextTimeline, type ContextTurn } from "./timeline.js";
 export { contextRecord, parseContextRecord, type ContextRecord } from "./context-record.js";
 export { analyzeContext, createContextAnalyzer, type ContextFilter, type ContextSummary, type ToolContext } from "./aggregate.js";
+export type { FieldContext } from "./field-totals.js";
