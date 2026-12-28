@@ -99,3 +99,38 @@ h2+.recent { margin-top:16px; }
   .segment button { padding-inline:8px; }
   .duo { gap:14px; }
 }
+
+.link { color:var(--brand); font-weight:550; font-size:13px; }
+.link:hover { text-decoration:underline; }
+.tablewrap { overflow-x:auto; margin-top:16px; overscroll-behavior-x:contain; }
+table { border-spacing:0; width:100%; text-align:left; font-size:13px; }
+th,td { padding:13px 10px; border-bottom:1px solid #ebeff1; }
+th { color:var(--muted); font-size:12px; font-weight:530; padding-block:9px; background:#f6f8f9; }
+th:first-child { border-radius:7px 0 0 7px; }
+th:last-child { border-radius:0 7px 7px 0; }
+tr:last-child td { border:0; }
+.runs td,.runs th { white-space:nowrap; }
+.runs td:nth-child(n+5),.runs th:nth-child(n+5) { text-align:right; }
+.clip { display:block; max-width:clamp(135px,16vw,220px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.filters,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.filters select { min-width:112px; }
+.search { flex:1; position:relative; min-width:min(230px,100%); }
+.search input { width:100%; padding-left:34px; }
+.search .icon { position:absolute; left:10px; top:9px; color:var(--muted); }
+.footer { border-top:1px solid var(--line); padding-top:14px; margin-top:6px; }
+.btn { color:var(--ink); background:white; padding:6px 12px; border:1px solid #d7e0e2; border-radius:8px; font-size:13px; }
+.btn:hover:not(:disabled) { background:var(--soft); }
+@media(max-width:720px) {
+  .runs,.runs tbody { display:block; }
+  .runs thead { display:none; }
+  .runs tr { display:grid; grid-template-columns:1fr auto; border-top:1px solid var(--line); padding:10px 0; align-items:center; }
+  .runs td { border:0; padding:3px; font-size:12px; min-width:0; }
+  .runs td:first-child { grid-area:2/1; color:var(--muted); }
+  .runs td:nth-child(2) { grid-area:1/1; }
+  .runs td:nth-child(3) { grid-area:3/1; }
+  .runs td:nth-child(4) { grid-area:1/2; text-align:right; }
+  .runs td:nth-child(5) { display:none; }
+  .runs td:nth-child(6):after { content:" Token"; }
+  .runs td:nth-child(8) { grid-area:4/1; text-align:left; }
+  .runs .clip { max-width:100%; }
+}

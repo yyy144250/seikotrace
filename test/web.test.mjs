@@ -48,3 +48,26 @@ test("unsafe text, absent token, empty file and invalid updates",async()=>{
   assert.match(root.querySelector("[role=alert]").textContent,/上次/);
   assert.match(root.textContent,/36 B/);
 });
+
+test("filter results, search trace labels, page through history and return",async()=>{
+  const rows=Array.from({length:24},(_,i)=>{
+    const item=structuredClone(fixture);
+    Object.assign(item.run,{traceId:(i+1).toString(16).repeat(2).padStart(32,"0"), status:i?"ok":"error"});
+    return item;
+  });
+  const {root,click,dom}=await mount(()=>data(rows));
+  click("nav [data-page=runs]");
+  assert.equal(root.querySelectorAll("tbody tr").length,20);
+  click("[data-index='1']");
+  assert.equal(root.querySelectorAll("tbody tr").length,4);
+  const input=root.querySelector("#query");
+  input.value="lookup";
+  input.dispatchEvent(new dom.window.Event("input",{bubbles:true}));
+  const select=root.querySelector("#status");
+  select.value="error";
+  select.dispatchEvent(new dom.window.Event("change",{bubbles:true}));
+  assert.equal(root.querySelectorAll("tbody tr").length,1);
+  click("[data-page=overview]");
+  click(".link[data-page=runs]");
+  assert.equal(root.querySelector("#query").value,"lookup");
+});

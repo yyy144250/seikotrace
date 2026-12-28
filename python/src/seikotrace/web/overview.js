@@ -1,4 +1,5 @@
-import {html, icon, number, usd, bytes, stat, timestamp, empty, badge, duration} from "./ui.js";
+import {html, icon, number, usd, bytes, stat, timestamp, empty} from "./ui.js";
+import {runList} from "./runs.js";
 
 const series = {tokens:"输入 Token", time:"耗时 (ms)", tools:"工具发送 (B)"};
 function measure({run,flow}, key) {
@@ -49,7 +50,7 @@ function hotspots(ctx) {
   </section>`;
 }
 
-export function overview({records,metrics:m,context},state) {
+export function overview({records,metrics:m,context},state,rates) {
   return html`<div class="stats panel">
     ${stat("trace","业务运行",number(m.runs),`成功 ${m.ok} · 失败 ${m.error} · 其他 ${m.canceled+m.unknown}`)}
     ${stat("token","已报告 Token",m.metered?number(m.input+m.output):"—",`计量覆盖 ${m.metered}/${m.modelCalls} 次调用`)}
@@ -57,10 +58,8 @@ export function overview({records,metrics:m,context},state) {
     ${stat("context","重复待查",context.completeRuns?bytes(context.reviewBytes):"—",`已匹配工具内容 ${bytes(context.sentBytes)}`)}
   </div>
   <div class="duo">${chart(records,state.series)}${hotspots(context)}</div>
-  <section class="panel"><h2>最近记录</h2>
-    ${records.slice(0,5).map(({run:r})=>html`<div class="recent">
-      <time>${timestamp(r.startedAt)}</time><code>${r.traceId.slice(0,10)}</code>
-      <span>${duration(r.durationMs)}</span>${badge(r.status)}
-    </div>`)}
+  <section class="panel"><div class="between"><h2>最近记录</h2>
+    <button class="link" data-page="runs">查看全部 ${icon("next")}</button></div>
+    ${runList(records.slice(0,5),rates)}
   </section>`;
 }

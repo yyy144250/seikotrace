@@ -1,8 +1,10 @@
 import {snapshot, report, windowed} from "./model.js";
 import {overview} from "./overview.js";
+import {runs} from "./runs.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
-const pages = {overview:["运行概览",overview]};
+const pages = {overview:["运行概览",overview],runs:["运行记录",runs]};
+const defaults=()=>({status:"",order:"time",query:"",index:0});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -18,7 +20,7 @@ const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"
   <circle fill="#a2f6d7" cx="24" cy="10" r="2"/></svg>SeikoTrace</div>`;
 
 export function start(root, read) {
-  const state={page:"overview", scope:null, days:0, series:"tokens"};
+  const state={page:"overview",scope:null,days:0,series:"tokens",...defaults()};
   let db, updated, error="", busy=false;
   function content() {
     if(!db) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
@@ -30,7 +32,7 @@ export function start(root, read) {
       <div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div></div>
       <div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
         html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div></div>
-      ${rows.length ? page(report(rows,db.rates),state,db.rates) : empty("当前范围没有运行","试试选择全部时间。")}`;
+      ${rows.length ? page(state.page==="runs"?{records:rows}:report(rows,db.rates),state,db.rates) : empty("当前范围没有运行","试试选择全部时间。")}`;
   }
   function draw() {
     let view;
@@ -63,15 +65,32 @@ export function start(root, read) {
     draw();
   }
   root.addEventListener("change",e=>{
-    if (e.target.id==="scope") {state.scope=e.target.value;draw();}
+    const {id,value}=e.target;
+    if (id==="scope") Object.assign(state,defaults(),{scope:value});
+    else if(id==="status" || id==="order") {state[id]=value;state.index=0;}
+    else return;
+    draw();
+    root.querySelector("#"+id)?.focus({preventScroll:true});
   });
+  function search(e) {
+    if (e.target.id!=="query" || e.isComposing) return;
+    const {value,selectionStart,selectionEnd}=e.target;
+    Object.assign(state,{query:value,index:0});
+    draw();
+    const el=root.querySelector("#query");
+    el?.focus({preventScroll:true});
+    el?.setSelectionRange(selectionStart,selectionEnd);
+  }
+  root.addEventListener("input",search);
+  root.addEventListener("compositionend",search);
   root.addEventListener("click",e=>{
     const el=e.target.closest("button");
     if(!el) return;
     if(el.id==="refresh") return refresh();
-    const {page,days,series}=el.dataset;
+    const {page,days,series,index}=el.dataset;
     if (page) state.page=page;
-    else if (days) state.days=Number(days);
+    else if (days) {state.days=Number(days);state.index=0;}
+    else if (index) state.index=Number(index);
     else if (series) state.series=series;
     else return;
     draw();
