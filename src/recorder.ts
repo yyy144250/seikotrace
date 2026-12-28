@@ -1,5 +1,6 @@
+import { transportGap } from "./coverage.js";
 import { randomBytes } from "node:crypto";
-import { ContextFlow, transportGap, type Flow, type ToolContent } from "./flow.js";
+import { ContextFlow, type Flow, type ToolContent } from "./flow.js";
 import type { fieldSampler } from "./fields.js";
 import { counters, validKey, validName, validStatus } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";

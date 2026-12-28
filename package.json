@@ -22,7 +22,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/web-assets.mjs",
+    "build:engine": "node scripts/web-assets.mjs --sync",
     "test": "npm run build && node --test test/*.test.mjs",
     "verify": "npm test && sh scripts/verify-service.sh",
     "verify:interop": "npm run build && SEIKOTRACE_INTEROP=1 sh scripts/verify-python.sh",
@@ -31,6 +32,8 @@
   },
   "devDependencies": {
     "@types/node": "22.15.30",
+    "esbuild": "0.25.12",
+    "jsdom": "26.1.0",
     "typescript": "5.8.3"
   },
   "bin": {

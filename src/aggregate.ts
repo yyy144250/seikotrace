@@ -1,5 +1,5 @@
+import { transportGap } from "./coverage.js";
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
-import { transportGap } from "./flow.js";
 import { FieldTotals } from "./field-totals.js";
 import { repetitionProfile, nextStep } from "./patterns.js";
 import { validKey, validName } from "./wire.js";

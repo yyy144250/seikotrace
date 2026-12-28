@@ -1,4 +1,5 @@
-import { transportGap, type Flow, type FlowEvent, type Source } from "./flow.js";
+import { transportGap } from "./coverage.js";
+import type { Flow, FlowEvent, Source } from "./flow.js";
 import { validKey, type Run } from "./wire.js";
 
 const MAX_BYTES = 2 * 1024 * 1024;
