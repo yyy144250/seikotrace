@@ -18,3 +18,4 @@ export { analyzeContext, createContextAnalyzer, type ContextFilter, type Context
 export type { FieldContext } from "./field-totals.js";
 export { createJournal } from "./journal.js";
 export { compareContext, type ContextCase, type ContextComparison } from "./context-comparison.js";
+export { formatContext, formatContextComparison } from "./format-context.js";
