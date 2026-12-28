@@ -1,4 +1,6 @@
-import {snapshot, report, windowed, windows} from "./model.js";
+import {detailRange, snapshot, report, windowed, windows} from "./model.js";
+import {bucketSnapshot, rollup, smallerRanges} from "./rollup.js";
+import {trends, narrow} from "./trends.js";
 import {overview} from "./overview.js";
 import {runs} from "./runs.js";
 import {detail} from "./detail.js";
@@ -12,6 +14,7 @@ const pages = {
   context:["上下文",contextPage], cost:["费用分析",cost],
   compare:["前后对比",compare],
 };
+const trendPage=["运行趋势",trends];
 const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:"",
   before:"",after:"",confirmed:false});
 const errors = {
@@ -23,6 +26,7 @@ const errors = {
   network:"未能连接本机服务。确认终端中的工作台仍在运行。",
   format:"无法校验这份数据，请核对日志版本和内容。",
   source:"应用数据读取失败，请检查查询权限、时间范围和返回的记录格式。",
+  overflow:"当前窗口的汇总值过大，无法准确显示。请缩短查询时间。",
   capacity:"查询超过 10,000 次运行或 32 MiB。请缩短时间，或在数据源中缩小范围。",
 };
 const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
@@ -33,12 +37,15 @@ const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"
 export function start(root, read) {
   const doc=root.ownerDocument, win=doc.defaultView;
   let timer=null;
-  const state={page:"overview",scope:null,days:0,series:"tokens",dimension:"models",...defaults()};
+  const state={page:"overview",scope:null,days:0,series:"tokens",trend:"runs",dimension:"models",...defaults()};
   let db, updated, error="", busy=false, sourceWindow;
-  const inspecting=()=>state.detail || state.page==="compare";
-  const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary") ||
+  // Keep the original summary and its timestamp while inspecting a fixed interval.
+  let summary, summaryUpdated, interval, origin, retries=[];
+  const inspecting=()=>interval || retries.length || state.detail || state.page==="compare";
+  const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary,[data-bucket]") ||
     root.querySelector("details[open]") || win.getSelection()?.type==="Range";
   function body(page,rows,range) {
+    if (!rows.length && interval) return empty("该时段没有可用明细","明细按需重新读取，可能与先前的汇总不同。请返回趋势后刷新。");
     if (!rows.length) return empty("当前范围没有运行",sourceWindow?"可换一个应用或扩大查询时间范围。":"试试选择全部时间。");
     try {
       const data=report(rows,db.rates,{
@@ -52,6 +59,7 @@ export function start(root, read) {
     }
   }
   function range() {
+    if (interval) return html`<button class="btn" data-page="trends" ${busy?"disabled":""}>${icon("back")}返回趋势</button>`;
     if (sourceWindow) return html`<div class="segment range" aria-label="查询应用数据">
       ${[["1h","1 小时"],["24h","24 小时"],["7d","7 天"],["30d","30 天"]].map(([w,label])=>
         html`<button data-window="${w}" aria-pressed="${w===sourceWindow}" ${busy?"disabled":""}>${label}</button>`)}</div>`;
@@ -61,65 +69,99 @@ export function start(root, read) {
   function content() {
     if(!db && !sourceWindow) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
     if (!sourceWindow && !db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
-    const [title,page]=pages[state.page];
+    const [title,page]=state.page==="trends"?trendPage:pages[state.page];
     const now=Date.now();
     const rows=windowed(db?.groups.get(state.scope) || [],state.days,now);
     if (state.detail && db) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
     const [app,env,operation]=(state.scope||"").split(" · ");
-    const source=db?.source;
+    const source=db?.source || summary?.source;
+    const kind=interval?"固定时段明细":summary?"服务端汇总":"应用数据";
     return html`<div class="heading between"><div><h1>${title}</h1>
       ${app?html`<div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div>`:""}
-      ${source?html`<div class="caption">应用数据 · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
+      ${source?html`<div class="caption">${kind} · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
       </div>${range()}</div>
-      ${db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
+      ${summary && !db?trends(summary,state.trend,busy):db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
   }
   function draw() {
     let view;
     try { view=content(); } catch { error="format"; view=""; }
+    const nav=summary?(interval?{trends:trendPage,...pages}:{}):pages;
+    const label=interval?"时段明细":summary?"服务端汇总":sourceWindow?"应用数据":"本机日志";
     root.innerHTML=html`<header><div class="wrap toolbar">
       ${logo}
-      ${db?.count ? html`<div class="pick"><select aria-label="应用、环境与操作" id="scope">
+      ${!summary && db?.count ? html`<div class="pick"><select aria-label="应用、环境与操作" id="scope">
         ${options([...db.groups.keys()].map(key=>[key,key]),state.scope)}
       </select>${icon("down")}</div>` : ""}
       <div class="spacer"></div>
-      ${db?.demo?html`<span class="demo">模拟计量</span>`:""}
-      <span class="source" role="status">${error?"读取异常":sourceWindow?"应用数据":"本机日志"}${updated?" · "+timestamp(updated,false):""}</span>
-      <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒重读日志，查看详情、对比或编辑时暂停">
+      ${(summary || db)?.demo?html`<span class="demo">模拟计量</span>`:""}
+      <span class="source" role="status">${busy?"读取中":error?"读取异常":label}${updated?" · "+timestamp(updated,false):""}</span>
+      <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒刷新，查看固定时段、详情、对比或编辑时暂停">
         ${timer===null?"自动刷新":inspecting()?"已暂停":"每 15 秒"}</button>
-      <button class="square" id="refresh" title="刷新日志" aria-label="刷新日志" ${busy?"disabled":""}>${icon("refresh")}</button>
+      <button class="square" id="refresh" title="刷新数据" aria-label="刷新数据" ${busy?"disabled":""}>${icon("refresh")}</button>
     </div>
-    <nav class="wrap" aria-label="工作台">${Object.entries(pages).map(([key,[name]])=>html`<button data-page="${key}" aria-current="${key===state.page?"page":"false"}">${icon(key)}${name}</button>`)}</nav></header>
-    <main class="wrap">${error?html`<div role="alert">${updated?"当前仍显示上次读取的记录。":""}${errors[error] || errors.format}</div>`:""}${view}</main>`;
+    <nav class="wrap" aria-label="工作台">${Object.entries(nav).map(([key,[name]])=>html`<button data-page="${key}" ${key==="trends" && busy?"disabled":""} aria-current="${key===state.page?"page":"false"}">${icon(key)}${name}</button>`)}</nav></header>
+    <main class="wrap" aria-busy="${busy}">${error?html`<div role="alert" tabindex="-1">
+      ${updated?"当前仍显示上次读取的数据。":""}${errors[error] || errors.format}
+      ${retries.length?narrow(retries,busy):""}
+    </div>`:""}${view}</main>`;
   }
-  async function refresh(auto=false,requested=sourceWindow) {
-    if (busy || auto && paused()) return;
-    busy=true;
-    if (!db || requested!==sourceWindow) draw();
-    else root.querySelector("#refresh").disabled=true;
-    try {
-      const data=await read(requested);
-      if (auto && (timer===null || paused())) return;
+  function accept(data,requested) {
+    if (detailRange(requested)) {
+      const next=bucketSnapshot(data,requested,summary);
+      if (requested!==interval) Object.assign(state,defaults(),{page:"runs"});
+      interval=requested;
+      db=next;
+    } else if (summary || (!db && data?.version===2)) {
+      const next=rollup(data,requested);
+      if (summary && (summary.scope!==next.scope || summary.demo!==next.demo)) throw Error("source");
+      summary=next;
+      sourceWindow=next.source.window;
+      Object.assign(state,{page:"trends",scope:next.scope});
+    } else {
       const next=snapshot(data,requested);
       if (next.source && state.scope && !next.groups.has(state.scope)) next.groups.set(state.scope,[]);
       if (requested!==sourceWindow) state.index=0;
       db=next;
       sourceWindow=next.source?.window;
-      state.confirmed=false;
       if (!db.groups.has(state.scope)) Object.assign(state,defaults(),{scope:db.groups.keys().next().value});
-      updated=Date.now();
-      error="";
+    }
+    state.confirmed=false;
+    updated=Date.now();
+    if (summary && !interval) summaryUpdated=updated;
+    error="";
+    retries=[];
+  }
+  async function refresh(auto=false,requested=interval || sourceWindow) {
+    if (busy || auto && paused()) return;
+    const opening=detailRange(requested) && requested!==interval;
+    busy=true;
+    if (!auto && (!db || opening || requested!==sourceWindow && !interval)) draw();
+    else root.querySelector("#refresh").disabled=true;
+    let received=false;
+    try {
+      const data=await read(requested);
+      if (auto && (timer===null || paused())) return;
+      received=true;
+      accept(data,requested);
     } catch(e) {
       if (auto && (timer===null || paused())) return;
-      error=Object.hasOwn(errors,e?.message)?e.message:"network";
-      if(!db && Object.hasOwn(windows,e?.window)) sourceWindow=e.window;
-      if(sourceWindow && error==="limit") error="capacity";
+      error=Object.hasOwn(errors,e?.message)?e.message:received?"format":"network";
+      if (!db && !summary && Object.hasOwn(windows,e?.window)) sourceWindow=e.window;
+      if (sourceWindow && error==="limit") error="capacity";
+      retries=error==="capacity" && detailRange(requested)?smallerRanges(requested):[];
     } finally {
       busy=false;
+      // A control changed while an automatic read was in flight. Unlock its redrawn controls
+      // even when the result was deliberately discarded.
+      if (auto && root.querySelector("main[aria-busy=true]")) draw();
       root.querySelector("#refresh").disabled=false;
     }
     const active=doc.activeElement;
     draw();
-    if (active?.id) {
+    if (opening || retries.length) {
+      if (win.scrollY) win.scrollTo(0,0);
+      root.querySelector(retries.length?"#slice":error?"[role=alert]":"nav [aria-current=page]")?.focus();
+    } else if (active?.id) {
       const field=doc.getElementById(active.id);
       field?.focus({preventScroll:true});
       if (field?.type==="search") field.setSelectionRange(active.selectionStart,active.selectionEnd);
@@ -161,6 +203,28 @@ export function start(root, read) {
     if(!el) return;
     if(el.id==="refresh") return refresh();
     if(el.dataset.window) return refresh(false,el.dataset.window);
+    if (el.dataset.bucket && !busy) {
+      const {from,until}=summary.periods[el.dataset.bucket];
+      origin={id:el.id,scroll:win.scrollY};
+      return refresh(false,{from,until});
+    }
+    if (el.id==="retry") return refresh(false,retries[root.querySelector("#slice").value]);
+    if (el.id==="dismiss" || el.dataset.page==="trends") {
+      if (busy) return;
+      if (el.dataset.page==="trends") {
+        interval=db=undefined;
+        updated=summaryUpdated;
+        Object.assign(state,defaults(),{page:"trends"});
+      }
+      retries=[];
+      error="";
+      draw();
+      if (!interval && origin) {
+        if (origin.scroll || win.scrollY) win.scrollTo(0,origin.scroll);
+        doc.getElementById(origin.id)?.focus({preventScroll:true});
+      }
+      return;
+    }
     if(el.id==="auto") {
       if(timer===null) timer=win.setInterval(()=>refresh(true),15000);
       else { win.clearInterval(timer); timer=null; }
@@ -178,7 +242,7 @@ export function start(root, read) {
       root.querySelector("#back")?.focus();
       return;
     }
-    const {page,days,series,index}=el.dataset;
+    const {page,days,series,index,trend}=el.dataset;
     if (page) {state.page=page;state.detail=null;}
     else if (days) {state.days=Number(days);state.index=0;state.confirmed=false;}
     else if (el.id==="confirm") state.confirmed=true;
@@ -188,6 +252,7 @@ export function start(root, read) {
     }
     else if (index) state.index=Number(index);
     else if (series) state.series=series;
+    else if (trend) state.trend=trend;
     else if (el.dataset.dimension) state.dimension=el.dataset.dimension;
     else return;
     draw();
@@ -196,15 +261,21 @@ export function start(root, read) {
       root.querySelector("nav [aria-current=page]").focus({preventScroll:true});
     }
     else if (days) root.querySelector(".range [aria-pressed=true]")?.focus({preventScroll:true});
-    else if (series || el.dataset.dimension) root.querySelector("section .segment [aria-pressed=true]")?.focus({preventScroll:true});
+    else if (series || trend || el.dataset.dimension) root.querySelector("section .segment [aria-pressed=true]")?.focus({preventScroll:true});
   });
   return {ready:refresh(),refresh};
 }
 
 export async function loadLocal(token,period) {
-  if(!/^[a-f0-9]{64}$/.test(token)) throw Error("auth");
-  if(period!==undefined && !Object.hasOwn(windows,period)) throw Error("source");
-  const path=period?"/api/snapshot?window="+period:"/api/snapshot";
+  if(typeof token!=="string" || !/^[a-f0-9]{64}$/.test(token)) throw Error("auth");
+  let path="/api/snapshot";
+  if (period && typeof period==="object") {
+    const {from,until}=period;
+    if (!detailRange({from,until})) throw Error("source");
+    path+="?from="+from+"&until="+until;
+  }
+  else if (typeof period==="string" && Object.hasOwn(windows,period)) path+="?window="+period;
+  else if (period!==undefined) throw Error("source");
   const response=await fetch(path,{headers:{Authorization:"Bearer "+token},
     cache:"no-store",credentials:"omit",redirect:"error",mode:"same-origin"});
   if(response.status===401 || response.status===403) throw Error("auth");

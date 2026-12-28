@@ -14,6 +14,7 @@ export function html(parts,...args) {
   return new Fragment(parts.reduce((text, part, i)=>text+render(args[i-1])+part, ""));
 }
 const paths = {
+  trends:"M3 4v16h18M6 15l5-6 4 3 6-8",
   overview:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   runs:"M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5",
   context:"m2 7 10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5",
