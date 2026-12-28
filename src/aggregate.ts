@@ -157,9 +157,9 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
   function summary() {
     const rows = Array.from(tools.values(),row=>{
       const profile = repetitionProfile(amounts.get(row.name) ?? [], row.affectedRuns, row.reviewBytes);
-      const recommendation = nextStep(profile.pattern,row.reviewBytes-row.reviewDuplicateBytes,
+      const advice = nextStep(profile.pattern,row.reviewBytes-row.reviewDuplicateBytes,
         row.reviewDuplicateBytes,row.repeatedCalls);
-      return {...row,profile,recommendation,fields:fields.list(row.name)};
+      return {...row,profile,...advice,fields:fields.list(row.name)};
     }).sort((a,b)=>
       b.reviewBytes-a.reviewBytes || b.sentBytes-a.sentBytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return {version:1 as const, scope:scope ? {...scope} : null, filter:{...query},

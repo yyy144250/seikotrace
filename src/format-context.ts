@@ -20,6 +20,9 @@ export function formatContext(s: ContextSummary, limit = 5): string {
   ];
   if (s.completeRuns) lines.push(`可核对运行中重复携带 ${n(s.reviewBytes)} 字节，需结合任务判断能否精简。`);
   else lines.push("无法判断重复规模。先确认模型客户端已接入 run.fetch，并核对请求是否成功。");
+  const focus = s.tools.find(t=>t.priority==="review");
+  if (focus) lines.push(`优先检查 ${focus.name}，可核对的重复量为 ${n(focus.reviewBytes)} 字节。`);
+  else if (s.completeRuns) lines.push("在可核对样本中，暂无工具达到优先排查阈值。");
   for (const [i,tool] of s.tools.slice(0,limit).entries()) {
     const p = tool.profile;
     lines.push("",`${i+1}. ${tool.name} · ${patternNames[p.pattern]}`,

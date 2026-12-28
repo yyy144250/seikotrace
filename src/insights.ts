@@ -1,3 +1,4 @@
+import { REVIEW_BYTES } from "./patterns.js";
 import type { Metrics } from "./cost.js";
 import { transportGap, type Flow } from "./flow.js";
 import type { Run } from "./wire.js";
@@ -11,8 +12,6 @@ export interface Insight {
   /** Observed volume only. This is not a savings estimate. */
   bytes?: number;
 }
-
-const REVIEW_BYTES = 4096;
 
 export function insights(run: Run, metrics: Metrics, flow: Flow): Insight[] {
   const result: Insight[] = [];

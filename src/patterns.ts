@@ -1,3 +1,5 @@
+export const REVIEW_BYTES = 4096;
+
 /** Describe the distribution across fully observed runs of a tool, including zeros. */
 export function repetitionProfile(amounts: readonly number[], affected: number, total: number) {
   const sorted = [...amounts].sort((a,b)=>a-b);
@@ -10,6 +12,16 @@ export function repetitionProfile(amounts: readonly number[], affected: number, 
 
 export function nextStep(pattern: ReturnType<typeof repetitionProfile>["pattern"], carry: number,
                          duplicates: number, repeats: number) {
+  const priority = pattern === "unknown" ? "unknown" : carry + duplicates >= REVIEW_BYTES ? "review" :
+    carry + duplicates || repeats ? "watch" : "none";
+  const recommendation = priority === "watch" && carry + duplicates > 0
+    ? "本次范围内的重复量较小，先观察趋势，暂时保留现有工具输出。"
+    : guidance(pattern,carry,duplicates,repeats);
+  return {priority,recommendation} as const;
+}
+
+function guidance(pattern: ReturnType<typeof repetitionProfile>["pattern"], carry: number,
+                  duplicates: number, repeats: number) {
   if (pattern === "unknown") return "先接入出站观察，核对失败、重试和缺失的记录。";
   if (duplicates && duplicates >= carry) return "先检查历史消息和工具输出是否被重复拼进同一次请求。";
   if (pattern === "isolated" || pattern === "concentrated")
