@@ -13,7 +13,7 @@ from time import monotonic_ns, time_ns
 from typing import Callable
 
 from .contract import clean_usage, parse_context_record, valid_key, valid_name
-from .flow import Flow, field_config
+from .flow import Flow, field_config, transport_gap
 
 _LIMIT_MS = 86_400_000
 
@@ -208,6 +208,20 @@ class Run:
     def step(self, name):
         return self._span("step", name)
 
+    def httpx_hooks(self, *, asynchronous=False):
+        from .transport import httpx_hooks
+        return httpx_hooks(self, asynchronous=asynchronous)
+
+    def dispatch(self, items, unknown=0):
+        with self._lock:
+            if not self._closed:
+                return self._flow.dispatch(items, unknown)
+
+    def returned(self, ticket, status):
+        with self._lock:
+            if not self._closed:
+                self._flow.returned(ticket, status)
+
     def langchain(self, *, provider: str, model: str):
         """Attach one handler to the root of a LangChain or LangGraph run."""
         try:
@@ -233,6 +247,8 @@ class Run:
             if elapsed > _LIMIT_MS:
                 self.drop()
             self._data["durationMs"] = min(elapsed, _LIMIT_MS)
-            self._closed = True
             flow = self._flow.close()
+            if transport_gap(flow, self._data["spans"]):
+                self.drop()
+            self._closed = True
             self._record = parse_context_record(dict(version=1, run=self._data, flow=flow))

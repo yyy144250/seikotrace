@@ -12,6 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 langchain = ["langchain-core>=1,<2"]
+httpx = ["httpx>=0.27,<1"]
 
 [project.urls]
 Repository = "https://github.com/yyy144250/seikotrace"

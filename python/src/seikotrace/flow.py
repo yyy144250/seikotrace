@@ -54,6 +54,7 @@ class Flow:
         self._inputs = set()
         self._refs = {}
         self._pending = {}
+        self._inflight = {}
         self.value = dict(version=1, sources=[], events=[], dropped=0)
 
     def _hash(self, data):
@@ -124,9 +125,43 @@ class Flow:
                 source[stage + "Requests"] += 1
         self.value["events"].append(dict(stage=stage, toolIds=ids, unknown=unknown, **metadata))
 
+    def dispatch(self, items, unknown):
+        t = self.value.setdefault("transport", dict(attempts=0, returned=0, errors=0))
+        t["attempts"] += 1
+        ticket = t["attempts"]
+        if len(self._inflight) >= 512:
+            self.drop()
+            return None
+        # Snapshot matches now, so a later tool cannot claim an earlier request.
+        self._inflight[ticket] = self.match(items, unknown)
+        return ticket
+
+    def returned(self, ticket, status):
+        if ticket not in self._inflight or type(status) is not int or not 100 <= status <= 599:
+            return
+        result = self._inflight.pop(ticket)
+        t = self.value["transport"]
+        t["returned"] += 1
+        t["errors"] += int(not 200 <= status < 300)
+        if result is not None and sum(s["bytes"] for s in result[0]) > 2 * _MAX_TEXT:
+            result = None
+        self.observe("sent", result, httpStatus=status, requestIndex=ticket)
+
     def close(self):
+        self.value["dropped"] += len(self._inflight)
+        self._inflight.clear()
         self._secret = None
         self._inputs.clear()
         self._refs.clear()
         self._pending.clear()
         return self.value
+
+
+def transport_gap(flow, spans):
+    t = flow.get("transport")
+    if not t:
+        return False
+    models = [s for s in spans if s["kind"] == "model"]
+    return (t["attempts"] != t["returned"]
+            or t["attempts"] != len(models) - flow.get("localHits", 0)
+            or t["errors"] > sum(s["status"] == "error" for s in models))
