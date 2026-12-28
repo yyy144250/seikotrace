@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ContextFlow, type ToolContent } from "./flow.js";
 import { counters, validKey, validName, validStatus } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
 
@@ -6,6 +7,8 @@ const MAX_MS = 86_400_000;
 
 export class Recorder {
   readonly run: Run;
+  readonly flow = new ContextFlow();
+  private readonly results = new Map<string, ReturnType<ContextFlow["capture"]>>();
   private readonly started = performance.now();
   private readonly pending = new Map<string, Span>();
   private closed = false;
@@ -55,12 +58,37 @@ export class Recorder {
     else delete span.usage;
   }
 
+  observeTool(id: string, input: string) {
+    const tool = this.pending.get(id);
+    if (tool?.kind === "tool") tool.repeated = this.flow.repeatedInput(tool.name, input);
+  }
+
+  observeToolOutput(id: string, bytes: number) {
+    const tool = this.pending.get(id);
+    if (tool?.kind === "tool" && Number.isInteger(bytes) && bytes >= 0 && bytes <= 1e9) tool.outputBytes = bytes;
+  }
+
+  toolResult(id: string, ref: string, text: string) {
+    const tool = this.pending.get(id);
+    if (tool?.kind !== "tool") return;
+    const result = this.flow.capture(id, tool.name, ref, text);
+    if (result) this.observeToolOutput(id, result.source.bytes);
+    this.results.set(id, result);
+  }
+
+  prepared(id: string, items: readonly ToolContent[], unknown: number) {
+    if (this.pending.get(id)?.kind === "model") this.flow.observe("prepared",items,unknown,id);
+  }
+
   end(id: string, status: Status, usage?: Usage) {
     const span = this.pending.get(id);
     if (!span) return;
     if (usage) this.usage(id, usage);
     span.durationMs = this.elapsed() - span.startMs;
     span.status = validStatus(status) ? status : "unknown";
+    const captured = this.results.get(id);
+    this.results.delete(id);
+    if (captured && span.status === "ok") this.flow.commit(captured);
     this.pending.delete(id);
   }
 

@@ -1,0 +1,117 @@
+import { createHmac, randomBytes } from "node:crypto";
+
+export interface ToolContent { ref: string; text: string }
+interface Captured { key: string; source: Source; content: string }
+
+export interface Source {
+  toolId: string;
+  name: string;
+  bytes: number;
+  preparedCopies: number;
+  preparedRequests: number;
+  preparedBytes: number;
+  sentCopies: number;
+  sentRequests: number;
+  sentBytes: number;
+}
+
+export interface FlowEvent {
+  stage: "prepared" | "sent";
+  /** Present only when directly observed by a model callback. */
+  modelId?: string;
+  /** One entry per exact copy, including duplicates in the same request. */
+  toolIds: string[];
+  unknown: number;
+}
+
+export interface Flow {
+  version: 1;
+  sources: Source[];
+  events: FlowEvent[];
+  dropped: number;
+}
+
+const MAX_BYTES = 2 * 1024 * 1024;
+
+function fits(value: string) {
+  return typeof value === "string" && value.length <= MAX_BYTES && Buffer.byteLength(value) <= MAX_BYTES;
+}
+
+// One key per operation. Neither external IDs nor fingerprints cross the report boundary.
+export class ContextFlow {
+  private key = randomBytes(32);
+  private byRef = new Map<string, {source: Source; content: string} | null>();
+  private repeated = new Set<string>();
+  private value: Flow = {version: 1, sources: [], events: [], dropped: 0};
+  private closed = false;
+
+  private hash(value: string) {
+    return createHmac("sha256", this.key).update(value).digest("hex");
+  }
+
+  repeatedInput(name: string, input: string): boolean | undefined {
+    if (this.closed || !fits(input)) return;
+    const id = this.hash(name + "\0" + input);
+    const repeated = this.repeated.has(id);
+    this.repeated.add(id);
+    return repeated;
+  }
+
+  drop() {
+    if (!this.closed) this.value.dropped++;
+  }
+
+  capture(toolId: string, name: string, ref: string, text: string): Captured | undefined {
+    if (this.closed) return;
+    if (typeof ref !== "string" || ref.length > 512 || !ref.trim() || !fits(text)) {
+      this.drop();
+      return;
+    }
+    const key = this.hash(ref);
+    const source: Source = {toolId, name, bytes: Buffer.byteLength(text),
+      preparedCopies: 0, preparedRequests: 0, preparedBytes: 0,
+      sentCopies: 0, sentRequests: 0, sentBytes: 0};
+    return {key, source, content: this.hash(text)};
+  }
+
+  commit(item: Captured) {
+    if (this.closed) return;
+    if (this.byRef.has(item.key)) {
+      this.byRef.set(item.key, null);
+      return this.drop();
+    }
+    this.byRef.set(item.key, {source:item.source, content:item.content});
+    this.value.sources.push(item.source);
+  }
+
+  observe(stage: FlowEvent["stage"], items: readonly ToolContent[], unknown: number, modelId?: string) {
+    if (this.closed) return;
+    if (this.value.events.length >= 512 || !Array.isArray(items) || items.length > 256) return this.drop();
+    const event: FlowEvent = {stage, toolIds: [], unknown};
+    if (modelId) event.modelId = modelId;
+    const seen = new Set<string>();
+    for (const item of items) {
+      const match = typeof item?.ref === "string" && item.ref.length <= 512 && this.byRef.get(this.hash(item.ref));
+      // A summary, missing ID or foreign conversation is never attached by content alone.
+      if (!match || !fits(item.text) || match.content !== this.hash(item.text)) {
+        event.unknown++;
+        continue;
+      }
+      const source = match.source;
+      event.toolIds.push(source.toolId);
+      source[stage === "sent" ? "sentCopies" : "preparedCopies"]++;
+      source[stage === "sent" ? "sentBytes" : "preparedBytes"] += source.bytes;
+      if (!seen.has(source.toolId)) source[stage === "sent" ? "sentRequests" : "preparedRequests"]++;
+      seen.add(source.toolId);
+    }
+    this.value.events.push(event);
+  }
+
+  close() {
+    this.closed = true;
+    this.key.fill(0);
+    this.byRef.clear();
+    this.repeated.clear();
+    return this.value;
+  }
+}

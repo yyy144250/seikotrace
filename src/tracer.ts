@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { validateRates, type Metrics, type Rate } from "./cost.js";
 import { summarize } from "./cohort.js";
 import { Recorder } from "./recorder.js";
+import type { Flow, ToolContent } from "./flow.js";
 import { failure, validKey } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
 
 export interface Report {
+  flow: Flow;
   run: Run;
   metrics: Metrics;
 }
@@ -25,6 +27,12 @@ export interface RunHandle {
 
 export interface ModelHandle {
   setUsage(usage: Usage): void;
+  context(messages: readonly ToolContent[]): void;
+}
+
+export interface ToolHandle {
+  input(serialized: string): void;
+  output(item: ToolContent): void;
 }
 
 type Job<T, H> = (handle: H) => T | Promise<T>;
@@ -40,7 +48,7 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
 
   function report(recorder: Recorder): Report {
     const run = recorder.close();
-    const result = {run, metrics: summarize([run], table)};
+    const result = {run, metrics: summarize([run], table), flow: recorder.flow.close()};
     if (onRunEnd) {
       if (exports.size >= 64) lost++;
       else {
@@ -70,14 +78,17 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
     return {value, report: report(recorder)};
   }
 
-  async function record<T>(kind: Span["kind"], name: string, job: Job<T, ModelHandle>, model?: Model) {
+  async function record<T>(kind: Span["kind"], name: string, job: Job<T, ModelHandle & ToolHandle>, model?: Model) {
     const scope = scopes.getStore();
     const id = scope?.recorder.start(kind, name, scope.parent, model);
-    if (!scope || !id) return job({setUsage() {}});
+    if (!scope || !id) return job({setUsage() {}, context() {}, input() {}, output() {}});
     const {recorder} = scope;
     try {
       const value = await scopes.run({recorder, parent: id}, job, {
         setUsage: usage => recorder.usage(id, usage),
+        context: items => recorder.prepared(id, items, 0),
+        input: text => recorder.observeTool(id, text),
+        output: item => recorder.toolResult(id, item?.ref, item?.text),
       });
       recorder.end(id, "ok");
       return value;
@@ -90,7 +101,7 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
   return {
     run,
     step: <T>(name: string, job: () => T | Promise<T>) => record("step", name, job),
-    tool: <T>(name: string, job: () => T | Promise<T>) => record("tool", name, job),
+    tool: <T>(name: string, job: Job<T, ToolHandle>) => record("tool", name, job),
     model: <T>(name: string, model: Model, job: Job<T, ModelHandle>) => record("model", name, job, model),
     /** Wait for currently pending callbacks. The loss counter is cumulative. */
     async flush() {
