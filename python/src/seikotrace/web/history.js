@@ -29,9 +29,9 @@ export function history(records,range,rates) {
       <thead><tr><th>时间段 · 本地时间</th><th>业务运行</th><th>成功</th><th>模型调用</th><th>已报告 Token</th><th>估算费用</th></tr></thead>
       <tbody>${periods.reverse().map(({from,until,metrics:m})=>html`<tr>
         <td>${timestamp(from)} – ${timestamp(until)}</td>
-        ${m?html`<td><div class="volume"><span class="track"><i style="width:${m.runs*100/peak}%"></i></span>${number(m.runs)}</div></td>
-          <td>${number(m.ok)}</td><td>${number(m.modelCalls)}</td>
-          <td>${m.metered?number(m.input+m.output):"—"}${m.metered && (m.metered<m.modelCalls||m.dropped)?" *":""}</td>
+        ${m?html`<td data-label="业务运行"><div class="volume"><span class="track"><i style="width:${m.runs*100/peak}%"></i></span>${number(m.runs)}</div></td>
+          <td data-label="成功">${number(m.ok)}</td><td data-label="模型调用">${number(m.modelCalls)}</td>
+          <td data-label="已报告 Token">${m.metered?number(m.input+m.output):"—"}${m.metered && (m.metered<m.modelCalls||m.dropped)?" *":""}</td>
           <td>${usd(m.costUsd)}${m.coverage==="partial"?" *":""}</td>`:html`<td colspan="5"><small>无记录</small></td>`}
       </tr>`)}</tbody>
     </table></div>`;

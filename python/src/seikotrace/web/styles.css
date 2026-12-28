@@ -211,3 +211,15 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
 .history td:first-child { white-space:nowrap; }
 .history .volume { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
 .history .volume .track { width:85px; margin:0; }
+
+@media(max-width:720px) {
+  :is(.breakdown,.history), :is(.breakdown,.history) tbody { display:block; }
+  :is(.breakdown,.history) thead { display:none; }
+  :is(.breakdown,.history) tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 20px; padding:10px 0; border-top:1px solid var(--line); }
+  :is(.breakdown,.history) td { padding:3px 0; border:none; }
+  :is(.breakdown,.history) td:last-child { grid-area:1/2; font-weight:580; color:var(--brand); }
+  .history td:first-child { white-space:normal; }
+  .history .volume .track { display:none; }
+  .ledger td[data-label] { grid-column:1/-1; display:flex; justify-content:space-between; }
+  .ledger td[data-label]:before { content:attr(data-label); color:var(--muted); }
+}

@@ -5,14 +5,14 @@ const kinds={tool:"工具",step:"步骤",model:"模型"};
 const dimensions={models:"按模型",stages:"按步骤",time:"按时间"};
 function breakdown(rows,total,stages) {
   if (!rows.length) return empty("没有模型调用","工具调用和本地步骤不会产生模型估价。");
-  return html`<div class="tablewrap"><table class="ledger">
+  return html`<div class="tablewrap"><table class="ledger breakdown">
     <thead><tr><th>${stages?"直属步骤":"模型 / 供应商"}</th><th>覆盖计价</th><th>输入</th><th>缓存读取</th>
       <th>输出</th><th>推理</th><th>估算费用</th></tr></thead>
     <tbody>${rows.map(row=>html`<tr>
       <td><b class="mono">${stages?row.name:row.model}</b><small>${stages?kinds[row.kind]:row.provider}</small></td>
-      <td>${row.priced} / ${row.modelCalls}</td><td>${row.metered?number(row.input):"—"}</td>
-      <td>${row.cacheReports?number(row.cached):"—"}</td><td>${row.metered?number(row.output):"—"}</td>
-      <td>${row.reasoningReports?number(row.reasoning):"—"}</td>
+      <td data-label="覆盖计价">${row.priced} / ${row.modelCalls}</td><td data-label="输入">${row.metered?number(row.input):"—"}</td>
+      <td data-label="缓存读取">${row.cacheReports?number(row.cached):"—"}</td><td data-label="输出">${row.metered?number(row.output):"—"}</td>
+      <td data-label="推理">${row.reasoningReports?number(row.reasoning):"—"}</td>
       <td><b>${usd(row.costUsd)}</b>${total>0 && row.priced?html`<div class="track">
         <i style="width:${100*row.costUsd/total}%"></i></div>`:""}</td>
     </tr>`)}</tbody>

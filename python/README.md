@@ -2,6 +2,12 @@
 
 Python 服务端本地统计 Agent 的用量、费用与工具结果携带量。核心包仅用标准库。LangChain、LangGraph 和 HTTPX 由应用按需安装，无需运行 Node.js、SeikoGW 或单独的采集进程。支持 Python 3.10+，两套示例使用 3.12。当前从源码安装或使用本地 wheel。
 
+## 本机看板
+
+安装本版 wheel 后，在应用的虚拟环境运行 `python -m seikotrace ui ./runs.jsonl`。打开终端打印的完整本机链接，退出用 `Ctrl+C`。可追加多个日志和 `--rates rates.json`。Python 包内置静态网页，直接读取 Python 和 TypeScript 的 v1 记录。
+
+已有存储可用 `from seikotrace.ui import serve_workbench`，在独立查看进程的主线程调用 `serve_workbench(read)`。每次刷新在请求线程执行同步回调 `read(*, start_ms, end_ms, limit)`。回调从授权范围返回 v1 字典迭代器，按运行开始时间过滤，单位毫秒，左闭右开。使用传入的 10,001 条上限，超过 10,000 条时页面会提示缩小范围。工作台不会自行寻找业务数据库。见仓库 docs/workbench.md 和 examples/sqlite-workbench/example.py。
+
 ## 先跑两套独立应用
 
 在仓库根目录、macOS 或 Linux 上执行以下命令。需安装 uv，首次构建和安装框架依赖时需要包索引或已填充的缓存。
@@ -108,6 +114,6 @@ python -m seikotrace compare langgraph-agent-baseline.jsonl langgraph-agent-clip
 
 ## 协议与测试
 
-TypeScript 和 Python 读写相同的 v1 JSONL，见仓库 contracts/。协议只记录原始测量与业务状态，分析结论和费用从本地费率重新计算。Python 的 compare_context 对照单个案例，TypeScript 另外支持多案例配对与历史趋势。Python 对涉及本地缓存的对照更保守。
+TypeScript 和 Python 读写相同的 v1 JSONL，见仓库 contracts/。协议只记录原始测量与业务状态，分析结论和费用从本地费率重新计算。Python 的 compare_context 对照单个案例，TypeScript 另外支持多案例配对与历史趋势。命中本地缓存的运行不计入完整出站样本。工作台和 Python 对照会隐藏此类样本的差值，保留两侧原始计量。
 
 从仓库根运行 `PYTHONPATH=python/src python -m unittest discover -s python/tests`。没有可选依赖时跳过对应框架测试。全量验证使用两个示例 requirements.txt 的依赖。跨语言验证另需 Node.js 22+，运行 `npm ci --ignore-scripts` 和 `npm run verify:interop`。
