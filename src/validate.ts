@@ -7,7 +7,11 @@ function fields(value: unknown, keys: string): asserts value is Record<string, u
   requireField(value && typeof value === "object" && !Array.isArray(value)
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
   const allowed = keys.split(" ");
-  requireField(Object.keys(value).every(k => allowed.includes(k)));
+  // A getter could change a label between validation and persistence.
+  requireField(Reflect.ownKeys(value).every(k => {
+    const d = Object.getOwnPropertyDescriptor(value,k);
+    return typeof k === "string" && allowed.includes(k) && d?.enumerable && "value" in d;
+  }));
 }
 function number(n: unknown, max: number): n is number {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max;
