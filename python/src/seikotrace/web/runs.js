@@ -12,9 +12,9 @@ export function runList(records,rates) {
     <tbody>${records.map(({run:r})=>{
       const m=summarize([r],rates);
       const names=m.models.map(x=>x.model).join(" · ");
-      return html`<tr>
+      return html`<tr data-run="${r.traceId}">
         <td>${timestamp(r.startedAt)}</td>
-        <td><code title="${r.traceId}">${r.traceId.slice(0,10)}</code></td>
+        <td><button class="link mono" title="${r.traceId}" data-run="${r.traceId}">${r.traceId.slice(0,10)}</button></td>
         <td><span class="clip" title="${names}">${names || "—"}</span></td>
         <td>${badge(r.status)}</td><td>${m.modelCalls}</td>
         <td>${m.metered?number(m.input+m.output):"—"}${m.metered>0 && m.metered<m.modelCalls?" *":""}</td>

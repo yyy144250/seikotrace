@@ -1,10 +1,11 @@
 import {snapshot, report, windowed} from "./model.js";
 import {overview} from "./overview.js";
 import {runs} from "./runs.js";
+import {detail} from "./detail.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
 const pages = {overview:["运行概览",overview],runs:["运行记录",runs]};
-const defaults=()=>({status:"",order:"time",query:"",index:0});
+const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -27,6 +28,7 @@ export function start(root, read) {
     if (!db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
     const [title,page]=pages[state.page];
     const rows=windowed(db.groups.get(state.scope) || [],state.days);
+    if (state.detail) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
     const [app,env,operation]=state.scope.split(" · ");
     return html`<div class="heading between"><div><h1>${title}</h1>
       <div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div></div>
@@ -83,12 +85,32 @@ export function start(root, read) {
   }
   root.addEventListener("input",search);
   root.addEventListener("compositionend",search);
+  let prior, scroll=0;
+  const win=root.ownerDocument.defaultView;
+  function back() {
+    state.detail=null;
+    draw();
+    if(scroll) win.scrollTo(0,scroll);
+    root.querySelector(prior)?.focus({preventScroll:true});
+  }
+  root.addEventListener("keydown",e=>{
+    if (e.key==="Escape" && state.detail) back();
+  });
   root.addEventListener("click",e=>{
-    const el=e.target.closest("button");
+    const el=e.target.closest("button") || e.target.closest("tr[data-run]");
     if(!el) return;
     if(el.id==="refresh") return refresh();
+    if(el.id==="back") return back();
+    if(el.dataset.run) {
+      state.detail=el.dataset.run;
+      prior=`button[data-run="${state.detail}"]`;
+      scroll=win.scrollY;
+      draw();
+      root.querySelector("#back")?.focus();
+      return;
+    }
     const {page,days,series,index}=el.dataset;
-    if (page) state.page=page;
+    if (page) {state.page=page;state.detail=null;}
     else if (days) {state.days=Number(days);state.index=0;}
     else if (index) state.index=Number(index);
     else if (series) state.series=series;

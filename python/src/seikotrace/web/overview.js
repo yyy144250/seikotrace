@@ -25,9 +25,9 @@ function chart(records,key) {
         <div class="columns">${rows.map(({run},i)=>{
           const value=values[i];
           const hint=timestamp(run.startedAt)+" · "+(value==null?"未记录":number(value)+" "+series[key]);
-          return html`<div class="column" title="${hint}" data-run="${run.traceId}">
+          return html`<button class="column" title="${hint}" aria-label="${hint}" data-run="${run.traceId}">
             <i class="${run.status}" style="height:${value==null ? 0 : value/ceiling*100}%"></i>
-          </div>`;
+          </button>`;
         })}</div>
       </div>
       <div class="between axis"><span>${timestamp(rows[0].run.startedAt)}</span>

@@ -71,3 +71,17 @@ test("filter results, search trace labels, page through history and return",asyn
   click(".link[data-page=runs]");
   assert.equal(root.querySelector("#query").value,"lookup");
 });
+
+test("drill down into the real event sequence and return to the same row",async()=>{
+  const {root,click,dom}=await mount();
+  click(".column");
+  assert.match(root.textContent,/跨请求 18 B · 同次重复 18 B/);
+  assert.equal(root.querySelectorAll(".span").length,4);
+  assert.equal(root.querySelectorAll(".turn").length,2);
+  click("#back");
+  click("[data-page=runs]");
+  click("tbody td");
+  root.querySelector("#back").dispatchEvent(new dom.window.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  assert.equal(dom.window.document.activeElement.dataset.run,fixture.run.traceId);
+  assert.equal(root.querySelector("h1").textContent,"运行记录");
+});
