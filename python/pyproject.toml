@@ -10,6 +10,9 @@ requires-python = ">=3.10"
 license = "MIT"
 dependencies = []
 
+[project.optional-dependencies]
+langchain = ["langchain-core>=1,<2"]
+
 [project.urls]
 Repository = "https://github.com/yyy144250/seikotrace"
 

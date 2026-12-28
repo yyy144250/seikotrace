@@ -208,6 +208,16 @@ class Run:
     def step(self, name):
         return self._span("step", name)
 
+    def langchain(self, *, provider: str, model: str):
+        """Attach one handler to the root of a LangChain or LangGraph run."""
+        try:
+            from .langchain import LangChainHandler
+        except ModuleNotFoundError as exc:
+            if exc.name != "langchain_core":
+                raise
+            raise ImportError("Install the seikotrace[langchain] extra") from None
+        return LangChainHandler(self, provider=provider, model=model)
+
     def tool(self, name):
         return self._span("tool", name)
 
