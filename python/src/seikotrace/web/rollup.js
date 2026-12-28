@@ -1,0 +1,61 @@
+import {parseSummary} from "./engine.js";
+import {checkWindow, detailRange, scopeKey, snapshot} from "./model.js";
+
+const steps={"1h":300000, "24h":3600000, "7d":3600000, "30d":86400000};
+const counters=["runs","ok","error","canceled","unknown","modelCalls","metered","input",
+  "output","cached","cacheReports","priced","dropped"];
+
+// Boundaries stay on the UTC grid even when the rolling window starts mid-bucket.
+function intervals({from,until},step) {
+  const parts=[];
+  while (from<until) {
+    const end=Math.min(until,from+(step-from%step));
+    parts.push({from,until:end});
+    from=end;
+  }
+  return parts;
+}
+
+function totals(buckets) {
+  const total=Object.fromEntries(counters.map(key=>[key,0]));
+  let amount=0;
+  for (const bucket of buckets) {
+    for (const key of counters) {
+      total[key]+=bucket[key];
+      if (!Number.isSafeInteger(total[key])) throw Error("overflow");
+    }
+    amount+=bucket.costUsd??0;
+  }
+  if (!Number.isSafeInteger(total.input+total.output) || !Number.isFinite(amount)) throw Error("overflow");
+  total.costUsd=total.priced?amount:null;
+  return total;
+}
+
+export function rollup(data,requested) {
+  if (data?.version!==2 || typeof data.demo!=="boolean" || Object.keys(data).length!==5)
+    throw Error("format");
+  const {source,demo}=data;
+  checkWindow(source,requested);
+  const step=steps[source.window];
+  const {scope,buckets}=parseSummary({scope:data.scope,buckets:data.buckets},
+    {from:source.from,until:source.until,step});
+  const byStart=new Map(buckets.map(b=>[b.from,b]));
+  const periods=intervals(source,step).map(range=>({...range,metrics:byStart.get(range.from)??null}));
+  return {source,demo,step,periods,scope:scopeKey(scope),totals:totals(buckets)};
+}
+
+export function bucketSnapshot(data,requested,summary) {
+  if (!detailRange(requested) || requested.from<summary.source.from || requested.until>summary.source.until)
+    throw Error("source");
+  const db=snapshot(data,requested);
+  if (db.demo!==summary.demo || db.groups.size>1 || (db.count && !db.groups.has(summary.scope)))
+    throw Error("source");
+  return db;
+}
+
+export function smallerRanges(range) {
+  if (!detailRange(range)) throw Error("source");
+  const width=range.until-range.from;
+  const step=[300000,60000,10000,1000].find(value=>value<width);
+  return step?intervals(range,step):[];
+}
