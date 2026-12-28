@@ -5,11 +5,7 @@ const MAX_BODY = 4 * 1024 * 1024;
 
 // Observe only JSON bodies already serialized by the caller. Never clone a
 // Request, touch a stream, or inspect headers, query parameters or responses.
-function inspect(flow: ContextFlow, input: Parameters<typeof fetch>[0], init?: RequestInit) {
-  const url = typeof input === "string" || input instanceof URL ? input : input.url;
-  const path = new URL(url).pathname.replace(/\/$/, "");
-  const chat = path.endsWith("/chat/completions");
-  if (!chat && !path.endsWith("/responses")) return;
+function inspect(flow: ContextFlow, chat: boolean, init?: RequestInit) {
   const body = init?.body;
   if (typeof body !== "string" || body.length > MAX_BODY || Buffer.byteLength(body) > MAX_BODY) {
     flow.drop();
@@ -38,9 +34,21 @@ function inspect(flow: ContextFlow, input: Parameters<typeof fetch>[0], init?: R
 export function observeFetch(base: typeof fetch, flow: ContextFlow): typeof fetch {
   return async (input, init) => {
     let complete: ReturnType<typeof inspect>;
-    try { complete = inspect(flow, input, init); } catch { flow.drop(); }
+    let returned: ReturnType<ContextFlow["dispatch"]>;
+    try {
+      const url = typeof input === "string" || input instanceof URL ? input : input.url;
+      const path = new URL(url).pathname.replace(/\/$/, "");
+      const chat = path.endsWith("/chat/completions");
+      const method = init?.method ?? (input instanceof Request ? input.method : init?.body ? "POST" : "GET");
+      if (method.toUpperCase() === "POST" && (chat || path.endsWith("/responses"))) {
+        // Count attempts even when the body is opaque or a later retry succeeds.
+        returned = flow.dispatch();
+        complete = inspect(flow, chat, init);
+      }
+    } catch { flow.drop(); }
     try {
       const response = await base(input, init);
+      returned?.(response.status);
       complete?.(response.status);
       return response;
     } catch (error) {

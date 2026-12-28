@@ -57,9 +57,9 @@ export function createTracer({app, environment = "default", rates = [], toolFiel
   let lost = 0;
 
   function report(recorder: Recorder): Report {
-    const run = recorder.close();
-    const metrics = summarize([run], table);
     const flow = recorder.flow.close();
+    const run = recorder.close(flow);
+    const metrics = summarize([run], table);
     const result = {run, metrics, flow, insights: insights(run, metrics, flow)};
     if (onRunEnd) {
       if (exports.size >= 64) lost++;

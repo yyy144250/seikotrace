@@ -30,6 +30,9 @@ export interface FlowEvent {
 
 export interface Flow {
   version: 1;
+  /** Recognized model requests only. A returned HTTP error is still a return. */
+  transport?: {attempts: number; returned: number; errors: number};
+  localHits?: number;
   sources: Source[];
   events: FlowEvent[];
   dropped: number;
@@ -51,6 +54,21 @@ export class ContextFlow {
   private closed = false;
   private inflight = 0;
   private requests = 0;
+
+  localHit() {
+    if (!this.closed) this.value.localHits = (this.value.localHits ?? 0) + 1;
+  }
+
+  dispatch() {
+    if (this.closed) return;
+    const counts = this.value.transport ??= {attempts:0, returned:0, errors:0};
+    counts.attempts++;
+    return (status: number) => {
+      if (this.closed || !Number.isInteger(status) || status < 100 || status > 599) return;
+      counts.returned++;
+      if (status < 200 || status >= 300) counts.errors++;
+    };
+  }
 
   private hash(value: string) {
     return createHmac("sha256", this.key).update(value).digest("hex");
@@ -108,7 +126,7 @@ export class ContextFlow {
     }
     const event: FlowEvent = {stage, toolIds: [], unknown};
     if (modelId) event.modelId = modelId;
-    if (stage === "sent") event.requestIndex = ++this.requests;
+    if (stage === "sent") event.requestIndex = this.value.transport?.attempts ?? ++this.requests;
     const matches: Source[] = [];
     for (const item of items) {
       const match = typeof item?.ref === "string" && item.ref.length <= 512 && this.byRef.get(this.hash(item.ref));
@@ -149,4 +167,10 @@ export class ContextFlow {
     this.repeated.clear();
     return this.value;
   }
+}
+
+export function transportGap(flow: Flow, modelCalls: number, modelErrors: number) {
+  const t = flow.transport;
+  return !!t && (t.attempts !== t.returned || t.errors > modelErrors ||
+    t.attempts !== modelCalls - (flow.localHits ?? 0));
 }

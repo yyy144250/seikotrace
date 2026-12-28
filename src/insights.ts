@@ -1,5 +1,5 @@
 import type { Metrics } from "./cost.js";
-import type { Flow } from "./flow.js";
+import { transportGap, type Flow } from "./flow.js";
 import type { Run } from "./wire.js";
 
 export interface Insight {
@@ -24,7 +24,7 @@ export function insights(run: Run, metrics: Metrics, flow: Flow): Insight[] {
 
   if (run.status === "unknown") add("missing_outcome","应用没有标记业务结果。请用业务断言标记成功或失败。");
   if (run.status === "error") add("business_failure","这次业务未成功，已发生的模型开销仍计入总成本。先检查失败步骤。");
-  if (metrics.dropped) add("incomplete_trace","部分步骤缺失或未结束。请等待所有异步操作完成，并检查采集上限。");
+  if (metrics.dropped) add("incomplete_trace","步骤或计量无法全部核对。请检查异步任务、回调冲突、重试和采集上限。");
   if (metrics.metered < metrics.modelCalls) {
     add("missing_usage",`有 ${metrics.modelCalls - metrics.metered} 次调用缺少用量。流式请求请核对最后一段计量。`,
       run.spans.filter(s=>s.kind === "model" && !s.usage).map(s=>s.id));
@@ -40,8 +40,9 @@ export function insights(run: Run, metrics: Metrics, flow: Flow): Insight[] {
     `有 ${gaps} 条工具消息无法核对来源，${flow.dropped} 次观察不完整。请检查调用编号、摘要改写和采集上限。`);
   if (!sent.length && flow.sources.some(s=>s.preparedCopies)) add("unverified_transport",
     "只看到了组装的上下文。给模型客户端接入 run.fetch 才能核对出站次数。");
-  if (sent.length && sent.length !== metrics.modelCalls) add("transport_gap",
-    `观察到 ${sent.length} 次 HTTP 返回和 ${metrics.modelCalls} 次模型调用。请核对重试和漏记的用量。`);
+  const gap = transportGap(flow, metrics.modelCalls, metrics.modelErrors);
+  if (gap && flow.transport) add("transport_gap",
+    `观察到 ${flow.transport.attempts} 次出站尝试，${flow.transport.returned} 次 HTTP 返回和 ${metrics.modelCalls} 次模型调用。请核对超时、重试和漏记的用量。`);
 
   const tools = run.spans.filter(s=>s.kind === "tool");
   const byName = new Map<string, typeof tools>();
@@ -67,9 +68,12 @@ export function insights(run: Run, metrics: Metrics, flow: Flow): Insight[] {
     if (duplicates > 0) add("duplicate_in_request",
       `${s.name} 的同一份结果在单个请求内重复出现，共多带了 ${duplicates} 份。请检查消息拼接。`,
       [s.toolId], duplicates * s.bytes);
-    const carried = (s.sentRequests - 1) * s.bytes;
+    // Do not mistake retry traffic for a growing conversation.
+    const successful = sent.filter(e=> e.httpStatus! >= 200 && e.httpStatus! < 300 && e.toolIds.includes(s.toolId)).length;
+    const carried = (successful - 1) * s.bytes;
+    if (gap && metrics.modelCalls) continue;
     if (carried >= REVIEW_BYTES) add("repeated_context",
-      `${s.name} 的一次返回有 ${s.bytes} 字节，出现在 ${s.sentRequests} 个请求中。试着先传摘要，需要明细时再查。保留需要完整证据的案例对照。`,
+      `${s.name} 的一次返回有 ${s.bytes} 字节，出现在 ${successful} 个返回 2xx 的请求中。试着先传摘要，需要明细时再查。保留需要完整证据的案例对照。`,
       [s.toolId], carried);
   }
   return result;

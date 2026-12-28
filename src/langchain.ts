@@ -11,6 +11,7 @@ export interface LangChainSink {
   start(kind: "tool" | "model" | "step", name: string, parent?: string, model?: Model): string | undefined;
   end(id: string, status: Status, usage?: Usage): void;
   drop(): void;
+  localHit(): void;
   observeTool(id: string, input: string): void;
   observeToolOutput(id: string, bytes: number): void;
   toolResult(id: string, ref: string, text: string): void;
@@ -28,6 +29,7 @@ interface Report {
   output: number;
   cached?: number | null;
   reasoning?: number | null;
+  conflict?: boolean;
 }
 
 function split(total: number, ...values: unknown[]) {
@@ -47,6 +49,7 @@ function combine(...sources: (Report | undefined)[]): Report | undefined {
   const matching = sources.filter(s => s?.input === base.input && s.output === base.output);
   return {
     input: base.input, output: base.output,
+    conflict: sources.some(s => s && (s.conflict || s.input !== base.input || s.output !== base.output)),
     cached: split(base.input, ...matching.map(s => s?.cached)),
     reasoning: split(base.output, ...matching.map(s => s?.reasoning)),
   };
@@ -55,19 +58,25 @@ function combine(...sources: (Report | undefined)[]): Report | undefined {
 function readCounts(value: unknown): Report | undefined {
   const data = fields(value);
   // Match complete pairs only. A total alone does not establish either price tier.
+  let report: Report | undefined;
   for (const [input, output] of [
     [data.input_tokens, data.output_tokens], [data.prompt_tokens, data.completion_tokens],
     [data.inputTokens, data.outputTokens], [data.promptTokens, data.completionTokens],
   ]) {
     if (typeof input !== "number" || typeof output !== "number" || !counters({input, output})) continue;
+    if (report) {
+      if (input !== report.input || output !== report.output) report.conflict = true;
+      continue;
+    }
     const cached = split(input, fields(data.input_token_details).cache_read,
       fields(data.input_tokens_details).cached_tokens, fields(data.prompt_tokens_details).cached_tokens,
       fields(data.promptTokensDetails).cachedTokens, data.prompt_cache_hit_tokens, data.cachedTokens);
     const reasoning = split(output, fields(data.output_token_details).reasoning,
       fields(data.output_tokens_details).reasoning_tokens, fields(data.completion_tokens_details).reasoning_tokens,
       fields(data.completionTokensDetails).reasoningTokens, data.reasoningTokens);
-    return {input, output, cached, reasoning};
+    report = {input, output, cached, reasoning};
   }
+  return report;
 }
 
 function readMetadata(value: unknown) {
@@ -85,16 +94,18 @@ function reportOf(result: unknown): Report | undefined {
   const aggregate = combine(readMetadata(llmOutput), readMetadata(result), readMetadata(fields(result).response_metadata));
   if (!Array.isArray(generations) || !generations.length) return aggregate;
   const total: Report = {input: 0, output: 0, cached: 0, reasoning: 0};
+  let complete = true;
   for (const choices of generations) {
     // Outer rows represent prompts. Alternatives within one row commonly repeat
     // the same provider counters. Use one source per row, never charge all of them.
-    if (!Array.isArray(choices)) return aggregate;
+    if (!Array.isArray(choices)) { complete = false; continue; }
     let row: Report | undefined;
     for (const choice of choices) {
       const message = fields(fields(choice).message);
       row = combine(row, readCounts(message.usage_metadata), readMetadata(message.response_metadata));
     }
-    if (!row) return aggregate;
+    if (!row) { complete = false; continue; }
+    if (row.conflict) total.conflict = true;
     if (generations.length === 1) return combine(row, aggregate);
     total.input += row.input;
     total.output += row.output;
@@ -102,6 +113,7 @@ function reportOf(result: unknown): Report | undefined {
     total.cached = sumSplit(total.cached, row.cached, row.input);
     total.reasoning = sumSplit(total.reasoning, row.reasoning, row.output);
   }
+  if (!complete) return aggregate && {...aggregate, conflict: aggregate.conflict || total.conflict};
   return combine(aggregate, total);
 }
 
@@ -111,9 +123,11 @@ function sumSplit(sum: Report["cached"], part: Report["cached"], count: number) 
   return sum + (part ?? 0);
 }
 
-function usageOf(result: unknown): Usage | undefined {
+function usageOf(result: unknown, sink: LangChainSink): Usage | undefined {
   const report = reportOf(result);
   if (!report) return;
+  // Preserve the preferred source for diagnosis, but never report full coverage.
+  if (report.conflict) sink.drop();
   const {input, output, cached, reasoning} = report;
   return counters({input, output, cached: cached ?? undefined, reasoning: reasoning ?? undefined});
 }
@@ -167,19 +181,29 @@ function prepared(sink: LangChainSink, id: string, messages: unknown) {
 // A fresh callback object belongs to one run. LangChain wraps plain methods
 // using BaseCallbackHandler.fromMethods; awaitHandlers keeps events inside it.
 export function langchain(sink: LangChainSink, options: LangChainOptions) {
-  const active = new Map<string, string>();
+  type Kind = "step" | "tool" | "model";
+  const active = new Map<string, {id: string; kind: Kind}>();
+  const finished = new Set<string>();
 
   function guard(job: () => void) {
     try { job(); } catch { sink.drop(); }
   }
 
-  function start(kind: "step" | "tool" | "model", name: string, runId: string, parent?: string, model?: Model) {
-    if (!runId || active.has(runId) || active.size >= 256) {
+  function start(kind: Kind, name: string, runId: string, parent?: string, model?: Model) {
+    // Reusing a framework ID makes a late completion indistinguishable from the new one.
+    const previous = active.get(runId);
+    if (previous) {
+      finish(previous.kind, runId, id => sink.end(id, "unknown"));
       sink.drop();
       return;
     }
-    const id = sink.start(kind, name, parent ? active.get(parent) : undefined, model);
-    if (id) active.set(runId, id);
+    if (typeof runId !== "string" || !runId || runId.length > 512 || finished.has(runId)
+        || active.size >= 256 || finished.size >= 256) {
+      sink.drop();
+      return;
+    }
+    const id = sink.start(kind, name, parent ? active.get(parent)?.id : undefined, model);
+    if (id) active.set(runId, {id, kind});
     return id;
   }
 
@@ -193,25 +217,34 @@ export function langchain(sink: LangChainSink, options: LangChainOptions) {
     };
   }
 
-  function finish(runId: string, job: (id: string) => void) {
-    const id = active.get(runId);
-    if (!id) return;
+  function finish(kind: Kind, runId: string, job: (id: string) => void) {
+    const entry = active.get(runId);
+    if (!entry) return;
+    if (entry.kind !== kind) return sink.drop();
     active.delete(runId);
-    guard(() => job(id));
+    finished.add(runId);
+    guard(() => job(entry.id));
   }
 
-  function failed(error: unknown, runId: string) {
-    finish(runId, id => sink.end(id, failure(error)));
+  function failed(kind: Kind) {
+    return (error: unknown, runId: string) => finish(kind, runId, id => sink.end(id, failure(error)));
   }
 
   return {
     awaitHandlers: true,
     handleChatModelStart: modelStart(true),
     handleLLMStart: modelStart(false),
-    handleLLMEnd(result: unknown, runId: string) {
-      finish(runId, id => sink.end(id, "ok", usageOf(result)));
+    handleLLMEnd(result: unknown, runId: string, _parent?: string, _tags?: unknown, extra?: unknown) {
+      finish("model", runId, id => {
+        // LangChain local cache replay can retain the original response metadata.
+        // Provider-side prompt caching is a different, potentially billable event.
+        const replay = fields(extra).cached === true;
+        if (replay) sink.localHit();
+        const usage = replay ? {input: 0, output: 0} : usageOf(result, sink);
+        sink.end(id, "ok", usage);
+      });
     },
-    handleLLMError: failed,
+    handleLLMError: failed("model"),
     // @langchain/core 1.5 passes parentRunId fourth at runtime (eighth in its declarations).
     handleChainStart(_chain: unknown, _input: unknown, runId: string, parent?: string,
         _tags?: unknown, _metadata?: unknown, _type?: string, runName?: string) {
@@ -219,9 +252,9 @@ export function langchain(sink: LangChainSink, options: LangChainOptions) {
       guard(() => start("step", name, runId, parent && active.has(parent) ? parent : runName));
     },
     handleChainEnd(_output: unknown, runId: string) {
-      finish(runId, id => sink.end(id, "ok"));
+      finish("step", runId, id => sink.end(id, "ok"));
     },
-    handleChainError: failed,
+    handleChainError: failed("step"),
     handleToolStart(tool: unknown, input: string, runId: string, parent?: string,
         _tags?: unknown, _metadata?: unknown, runName?: string) {
       guard(() => {
@@ -232,7 +265,7 @@ export function langchain(sink: LangChainSink, options: LangChainOptions) {
       });
     },
     handleToolEnd(output: unknown, runId: string) {
-      finish(runId, id => {
+      finish("tool", runId, id => {
         const message = fields(output);
         const status = message.status;
         const text = plainText(typeof output === "string" ? output : message.content);
@@ -244,6 +277,6 @@ export function langchain(sink: LangChainSink, options: LangChainOptions) {
         sink.end(id, status === "error" ? "error" : status === "canceled" || status === "cancelled" ? "canceled" : "ok");
       });
     },
-    handleToolError: failed,
+    handleToolError: failed("tool"),
   };
 }

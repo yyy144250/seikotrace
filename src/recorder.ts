@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { ContextFlow, type ToolContent } from "./flow.js";
+import { ContextFlow, transportGap, type Flow, type ToolContent } from "./flow.js";
 import type { fieldSampler } from "./fields.js";
 import { counters, validKey, validName, validStatus } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
@@ -27,6 +27,10 @@ export class Recorder {
 
   drop() {
     if (!this.closed) this.run.dropped = Math.min((this.run.dropped ?? 0) + 1, 1e9);
+  }
+
+  localHit() {
+    this.flow.localHit();
   }
 
   status(value: Status) {
@@ -94,13 +98,16 @@ export class Recorder {
     this.pending.delete(id);
   }
 
-  close() {
+  close(flow: Flow) {
     // Detached work must not mutate a report after the business operation returns.
     for (const id of this.pending.keys()) {
       this.drop();
       this.end(id, "unknown");
     }
     this.run.durationMs = this.elapsed();
+    const models = this.run.spans.filter(s=>s.kind === "model");
+    // Carry gaps into Run so offline repricing cannot turn a retry into a saving.
+    if (transportGap(flow, models.length, models.filter(s=>s.status==="error").length)) this.drop();
     if (this.run.durationMs === MAX_MS) this.drop();
     this.closed = true;
     return this.run;
