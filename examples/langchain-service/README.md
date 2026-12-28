@@ -1,0 +1,51 @@
+# LangChain 依赖体积诊断服务
+
+示例用真实的 LangChain `createAgent`、`tool` 和本机 HTTP 请求，解释为什么工具只执行一次，结果却会多次计入模型输入。构建报告、模型决策、Token 和费率均为本地模拟，无需账户、API Key 或数据库。示例只允许预设的测试数据。
+
+## 运行
+
+使用 Node.js 22.22.2。先在 SeikoTrace SDK 目录运行 `npm ci` 和 `npm pack`。再到示例目录，替换第二行的压缩包绝对路径。
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm install --no-save --ignore-scripts --no-audit --no-fund /absolute/path/seikotrace-VERSION.tgz
+npm run typecheck
+npm test
+npm run compare
+npm run --silent compare -- --json > comparison.json
+```
+
+应用依赖由锁文件固定。本地 SDK 单独安装，每次重新执行 `npm ci` 后需再安装。对照脚本会自行启动服务、发送七次 POST、核对业务结果和收件记录，最后关闭服务。测试还覆盖九组并发请求、无效输入和报告脱敏。JSON 里的 `summary` 统计三对业务案例，`regression` 单列过度裁剪的反例，`samples` 保存七次实验的结构化报告与接收记录。只统计白名单 `read_bundle.modules` 的字段大小。
+
+若想单独查看完整响应，运行 `npm start`，把下方的 `PORT` 替换为终端打印的端口号。按 Ctrl+C 停止服务。服务与模型都只监听 `127.0.0.1` 的随机端口。
+
+```sh
+curl -i http://127.0.0.1:PORT/diagnose \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"optimized","scenario":"transitive"}'
+```
+
+`POST /diagnose` 只接收 `mode` 和 `scenario`，请求体上限 1024 字节。成功返回 200。证据不足时返回 422，运行状态标记为 `error`，已发生的调用照常计费。业务结果放在 `outcome`，SDK 报告放在 `report`，本机模型独立记录的每轮计数放在 `received`。报告不包含提示词、工具参数、原文、外部工具调用 ID 或诊断正文。
+
+## 沿着一次请求查证
+
+1. 从 `src/server.ts` 进入 `src/diagnose.ts`。每次请求创建独立的模型监听端口和一次 `tracer.run`。用 `run.langchain(model)` 记录回调，用 `run.fetch(globalThis.fetch)` 观察模型 HTTP 请求，最后根据业务结果调用 `run.setStatus`，并在 `finally` 关闭模型端口。
+2. `src/agent.ts` 把 LangChain 消息转成含 `tool_call_id` 的 Chat Completions 请求。`src/simulator.ts` 只读收到的消息。第一轮请求 `read_bundle`，第二轮请求 `read_budget`，第三轮找出增长最大的依赖、计算超出 50,000 字节预算的部分并检查引入路径。存在补查入口时，再调用 `read_importers` 取回该依赖的路径。
+3. `src/bundle.ts` 控制工具返回内容。`baseline` 在 JSON 对象的 `modules` 字段里返回全部 161 项。`optimized` 在本地选出增长最大的一项，保留直接引入的路径，遇到间接依赖才让模型补查详情。`clipped` 删除补查入口，用于展示裁剪过多的后果。
+4. 在 `report.run.spans` 找到唯一的 `read_bundle`，用其 `id` 匹配 `report.flow.sources[].toolId`。对照 `preparedCopies`、`sentCopies` 与 `received[].tools` 中该工具出现的次数。前两者分别来自模型回调与发送端，最后一项来自接收端。三个位置观察的是同一批数据，不能相加。基线报告里的 `repeated_context` 提醒检查工具结果跨轮重复携带，本例中没有重复执行同一工具。
+
+## 如何看对照结果
+
+| 场景 | 策略 | 模型 / 工具次数 | read_bundle 字节 × 送达次数 | 模拟输入 / 输出 Token | 模拟美元 | 业务结果 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| direct | baseline | 3 / 2 | 19,057 × 2 | 11,080 / 132 | 0.022688 | app → pdf-reader |
+| direct | optimized | 3 / 2 | 83 × 2 | 314 / 132 | 0.001156 | app → pdf-reader |
+| transitive | baseline | 3 / 2 | 19,063 × 2 | 11,084 / 134 | 0.022704 | app → charts → geo-data |
+| transitive | optimized | 4 / 3 | 68 × 3 | 557 / 187 | 0.001862 | app → charts → geo-data |
+| transitive | clipped | 3 / 2 | 69 × 2 | 304 / 108 | 0.001040 | 裁剪后无法追溯 |
+| missing | baseline | 3 / 2 | 19,028 × 2 | 11,064 / 108 | 0.022560 | 原始路径缺失 |
+| missing | optimized | 4 / 3 | 68 × 3 | 550 / 161 | 0.001744 | 原始路径缺失 |
+
+`direct` 中，工具只读一次，后续两轮都带上了相同结果。两次送达的内容合计从 38,114 字节降到 166 字节，模拟成本降低 94.90%。`transitive` 中，多跑一轮补查仍能降低 91.80% 的模拟成本。对照脚本只为最终成功且完整业务结果一致的前后两组计算节省比例。过度裁剪或原始证据不足时都要单独看失败原因。
+
+`metering: "simulated"` 表示教学计量。每轮把请求的 `messages` 数组和返回的助手消息分别序列化成 JSON，分别按 UTF-8 字节数除以 4 向上取整，作为本轮输入和输出 Token。`cached` 显式为 0。模拟模型通过 `usage` 返回数字，适配器写入 `AIMessage.usage_metadata`。每百万单位输入、缓存输入、输出分别按 2、1、4 美元计算。`openai/demo-mini` 只是费率匹配标签。工具字节数按内容原文统计，整轮 Token 还包含消息结构、历史和 JSON 转义。这里没有外部模型调用、真实账单或生产流量，比例只适用于这些固定样例。
