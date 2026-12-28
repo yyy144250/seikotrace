@@ -64,3 +64,63 @@ BEGIN
     RETURN inserted;
 END
 $$;
+
+-- Count the business run once, even with no models or several providers.
+-- Keep unpriced facts so that changing rates never requires a backfill.
+CREATE FUNCTION seikotrace.facts(doc jsonb)
+RETURNS TABLE(provider text, model text, kind text, outcome text, dropped bigint,
+              input_tokens bigint, output_tokens bigint, cached bigint, reported boolean)
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT '', '', 'run', doc #>> '{run,status}', coalesce((doc #>> '{run,dropped}')::bigint, 0),
+           0::bigint, 0::bigint, 0::bigint, false
+    UNION ALL
+    SELECT s->>'provider', s->>'model',
+           CASE WHEN u IS NULL THEN 'missing'
+                WHEN NOT u ? 'cached' AND (u->>'input')::bigint > 0 THEN 'unsplit'
+                ELSE 'known' END, '', 0,
+           coalesce((u->>'input')::bigint,0), coalesce((u->>'output')::bigint,0),
+           coalesce((u->>'cached')::bigint,0), coalesce(u ? 'cached',false)
+    FROM jsonb_array_elements(doc #> '{run,spans}') s
+    CROSS JOIN LATERAL (SELECT s->'usage' AS u) usage_row
+    WHERE s->>'kind' = 'model'
+$$;
+
+CREATE TABLE seikotrace.rollups (
+    tenant text, app text, environment text, operation text,
+    slot bigint, provider text, model text, kind text,
+    n bigint NOT NULL, ok bigint NOT NULL, errors bigint NOT NULL, canceled bigint NOT NULL,
+    dropped bigint NOT NULL, input_tokens bigint NOT NULL, output_tokens bigint NOT NULL,
+    cached bigint NOT NULL, reports bigint NOT NULL,
+    PRIMARY KEY (tenant, app, environment, operation, slot, provider, model, kind)
+);
+
+-- NEW TABLE contains only newly inserted rows. Group before the upsert so a
+-- busy batch takes one lock per counter, in a consistent order across writers.
+CREATE FUNCTION seikotrace.accumulate() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    INSERT INTO seikotrace.rollups AS old_totals
+    SELECT tenant, app, environment, operation, started_ms / 300000 * 300000,
+           f.provider, f.model, f.kind,
+           count(*), count(*) FILTER (WHERE outcome='ok'), count(*) FILTER (WHERE outcome='error'),
+           count(*) FILTER (WHERE outcome='canceled'), sum(dropped),
+           sum(input_tokens), sum(output_tokens), sum(cached), count(*) FILTER (WHERE reported)
+    FROM new_runs CROSS JOIN LATERAL seikotrace.facts(record) f
+    GROUP BY 1,2,3,4,5,6,7,8 ORDER BY 1,2,3,4,5,6,7,8
+    ON CONFLICT (tenant, app, environment, operation, slot, provider, model, kind)
+    DO UPDATE SET
+        n = old_totals.n + excluded.n,
+        ok = old_totals.ok + excluded.ok,
+        errors = old_totals.errors + excluded.errors,
+        canceled = old_totals.canceled + excluded.canceled,
+        dropped = old_totals.dropped + excluded.dropped,
+        input_tokens = old_totals.input_tokens + excluded.input_tokens,
+        output_tokens = old_totals.output_tokens + excluded.output_tokens,
+        cached = old_totals.cached + excluded.cached,
+        reports = old_totals.reports + excluded.reports;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER maintain_rollups AFTER INSERT ON seikotrace.runs
+REFERENCING NEW TABLE AS new_runs FOR EACH STATEMENT EXECUTE FUNCTION seikotrace.accumulate();

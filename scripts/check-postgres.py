@@ -49,6 +49,31 @@ class Storage(unittest.TestCase):
             counts = pool.map(lambda _: ingest(self.db, [sample(3), sample(4)]), range(10))
             self.assertEqual(sum(counts), 2)
 
+        self.assertEqual(self.conn.execute("SELECT sum(n) FROM seikotrace.rollups").fetchone(), (2,))
+
+    def test_late_runs_and_mixed_usage(self):
+        spans = [dict(kind="model", provider="p", model="m", status="ok", name="call",
+                      id=f"{i:016x}", startMs=0, durationMs=1) for i in range(1, 5)]
+        spans[0]["usage"] = dict(input=13, output=2, cached=5)
+        spans[1]["usage"] = dict(input=4, output=1)
+        spans[2]["usage"] = dict(input=0, output=0)
+        row = sample(11, 299999, "error", spans)
+        row["run"]["dropped"] = 3
+        ingest(self.db, [sample(10, 300000)])
+        ingest(self.db, [row, sample(12, 1, "canceled")])
+        self.assertEqual(ingest(self.db, [row]), 0)
+        rows = self.conn.execute("""
+            SELECT slot, kind, n, errors, canceled, dropped, input_tokens, cached, reports
+            FROM seikotrace.rollups ORDER BY slot, kind
+        """).fetchall()
+        self.assertEqual(rows, [
+            (0, "known", 2, 0, 0, 0, 13, 5, 1),
+            (0, "missing", 1, 0, 0, 0, 0, 0, 0),
+            (0, "run", 2, 1, 1, 3, 0, 0, 0),
+            (0, "unsplit", 1, 0, 0, 0, 4, 0, 0),
+            (300000, "run", 1, 0, 0, 0, 0, 0, 0),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
