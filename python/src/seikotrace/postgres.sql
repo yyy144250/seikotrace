@@ -132,7 +132,8 @@ CREATE FUNCTION seikotrace.summary(
     p_tenant text, p_app text, p_env text, p_op text,
     p_start bigint, p_end bigint, p_step bigint, rates jsonb
 ) RETURNS TABLE(bucket jsonb) LANGUAGE sql STABLE AS $$
-WITH bounds AS (
+-- Inline these constants so both time bounds reach the range index.
+WITH bounds AS NOT MATERIALIZED (
     SELECT (p_start + 299999) / 300000 * 300000 AS lo, p_end / 300000 * 300000 AS hi
 ), edges AS (
     SELECT started_ms, record FROM seikotrace.runs, bounds
