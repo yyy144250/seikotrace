@@ -1,6 +1,6 @@
 // Run in verify-workbench.sh's private directory. Only touch synthetic logs here.
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {connect} from "node:net";
@@ -35,12 +35,8 @@ const assets = readdirSync(web).filter(name => /\.(js|css|html)$/.test(name));
 for (const name of ["index.html", "engine.js", "app.js", "styles.css"]) assert(assets.includes(name), name);
 const get = (url, headers) => fetch(url, {headers, redirect:"error", signal:AbortSignal.timeout(5000)});
 
-async function verify(label, command, args) {
-  // Hold back a real run, then append it while the CLI is serving the other 26.
-  const live = files.at(-1), log = logs.at(-1);
-  const tail = log.lastIndexOf("\n", log.length - 2) + 1;
-  writeFileSync(live, log.slice(0, tail));
-  const child = spawn(command, [...args, "ui", ...files, "--rates", "demo/demo-rates.json", "--demo"], {
+async function verify(label, command, args, check) {
+  const child = spawn(command, args, {
     stdio:["ignore", "pipe", "inherit"], timeout:20000, killSignal:"SIGKILL",
   });
   const closed = once(child, "close");
@@ -64,11 +60,33 @@ async function verify(label, command, args) {
     }
     const api = origin + "/api/snapshot";
     assert.equal((await get(api)).status, 401);
-    async function snapshot(status) {
-      const response = await get(api, {Authorization:"Bearer " + match[2]});
+    async function snapshot(status,query="") {
+      const response = await get(api+query, {Authorization:"Bearer " + match[2]});
       assert.equal(response.status, status);
       return response.json();
     }
+    await check(snapshot);
+  } finally {
+    stop();
+    await closed;
+    for (const signal of signals) process.off(signal, stop);
+  }
+  assert.equal(child.exitCode, 0, label + " did not shut down cleanly");
+  const probe = connect(Number(new URL(origin).port), "127.0.0.1");
+  try {
+    await assert.rejects(once(probe, "connect"), {code:"ECONNREFUSED"});
+  } finally {
+    probe.destroy();
+  }
+  console.log(label + ": assets and shutdown OK");
+}
+
+async function journals(label, command, args) {
+  // Hold back a real run, then append it while the CLI is serving the other 26.
+  const live = files.at(-1), log = logs.at(-1);
+  const tail = log.lastIndexOf("\n", log.length - 2) + 1;
+  writeFileSync(live, log.slice(0, tail));
+  await verify(label, command, [...args, "ui", ...files, "--rates", "demo/demo-rates.json", "--demo"], async snapshot=>{
     const expected = {version:1, records, rates, demo:true};
     assert.deepEqual(await snapshot(200), {...expected, records:records.slice(0, -1)});
     appendFileSync(live, log.slice(tail));
@@ -88,20 +106,55 @@ async function verify(label, command, args) {
     assert.deepEqual(await snapshot(422), {error:"journal"});
     writeFileSync(live, log);
     assert.deepEqual(await snapshot(200), expected);
-  } finally {
-    stop();
-    await closed;
-    for (const signal of signals) process.off(signal, stop);
-  }
-  assert.equal(child.exitCode, 0, label + " did not shut down cleanly");
-  const probe = connect(Number(new URL(origin).port), "127.0.0.1");
-  try {
-    await assert.rejects(once(probe, "connect"), {code:"ECONNREFUSED"});
-  } finally {
-    probe.destroy();
-  }
-  console.log(label + ": 26 → 27 runs · 422 → restored · assets and shutdown OK");
+    console.log(label + ": 26 → 27 runs · 422 → restored");
+  });
 }
 
-await verify("npm", "node_modules/.bin/seikotrace", []);
-await verify("wheel", ".venv/bin/python", ["-I", "-m", "seikotrace"]);
+const python=".venv/bin/python", db="private/demo.db", prices="demo/demo-rates.json";
+await journals("npm", "node_modules/.bin/seikotrace", []);
+await journals("wheel", python, ["-I", "-m", "seikotrace"]);
+
+// Both installed SDKs can query the same application-owned store. Keep
+// load-test rows separate from the independent applications' own journals.
+const script=(input)=>execFileSync(python,["-B","-"],{input,timeout:15000,encoding:"utf8"});
+script(`
+from example import Store, WINDOW
+from contextlib import closing
+from time import time_ns
+store=Store("private/demo.db")
+assert store.seed("demo")==27 and store.seed("demo")==0
+now=time_ns()//1000000
+with closing(store._connect()) as db:
+    plan=db.execute("EXPLAIN QUERY PLAN "+WINDOW,(now-1000,now,10001))
+    assert any("runs_by_start" in row[-1] for row in plan)
+store._write(dict(version=1,flow=dict(version=1,dropped=0,sources=[],events=[]),
+    run=dict(version=1,app="load",environment="demo",name="probe",startedAt=now-172800000,
+             traceId=f"{i:032x}",durationMs=0,spans=[],status="ok")) for i in range(1,10002))
+`);
+
+async function checkStore(snapshot) {
+  const initial=await snapshot(200);
+  assert.equal(initial.source.window,"24h");
+  assert.equal(initial.demo,true);
+  assert.deepEqual(initial.rates,rates);
+  const fromApps=initial.records.filter(r=>apps.includes(r.run.app));
+  const sort=(a,b)=>a.run.traceId.localeCompare(b.run.traceId);
+  assert.deepEqual(fromApps.sort(sort),[...records].sort(sort));
+  assert.deepEqual(await snapshot(422,"?window=7d"),{error:"limit",window:"7d"});
+  script(`
+from example import Store
+from seikotrace import create_tracer
+t=create_tracer(app="live",on_run_end=Store("private/demo.db").append)
+with t.run("append") as run:
+    with run.model("probe",provider="demo",model="mini") as model:
+        model.set_usage(input=17,output=2)
+    run.set_status("ok")
+assert t.lost==0
+`);
+  const recent=await snapshot(200,"?window=1h");
+  assert.equal(recent.records.length,initial.records.length+1);
+  assert.equal(recent.records.at(-1).run.spans[0].usage.input,17);
+  console.log("Indexed SQLite · 10,001 historical rows rejected at 7d · 1h after append:",recent.records.length);
+}
+await verify("wheel SQLite",python,["-I","example.py","ui",db,prices],checkStore);
+await verify("npm SQLite",process.execPath,["read.mjs",db,prices],checkStore);

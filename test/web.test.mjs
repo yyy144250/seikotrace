@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import {JSDOM} from "jsdom";
 import {start, loadLocal} from "../dist/web/app.js";
 import {html} from "../dist/web/ui.js";
+import {buckets} from "../dist/web/history.js";
 
 const fixture=JSON.parse(readFileSync("contracts/context-v1.json"));
 const data=(rows=[fixture])=>({version:1,records:rows,demo:true,rates:[]});
@@ -260,4 +261,28 @@ test("application-side time windows recover from a large initial query and never
   assert.ok(root.querySelector("[data-window='1h']"));
   assert.deepEqual(requested,[undefined,"1h","1h","24h","7d","30d"]);
   await assert.rejects(loadLocal("a".repeat(64),"all"),/source/);
+});
+
+test("application history counts a run once across half-open buckets and prices its calls",async()=>{
+  const hour=3600000,from=fixture.run.startedAt;
+  const rows=[0,1,hour-1,hour,24*hour].map((delta,i)=>{
+    const item=structuredClone(fixture);
+    item.run.startedAt+=delta;
+    item.run.traceId=(i+1).toString().repeat(32);
+    return item;
+  });
+  const range={from,until:from+24*hour};
+  const {periods}=buckets(rows,range,rates);
+  assert.equal(periods.length,24);
+  assert.equal(periods[0].metrics.runs,3);
+  assert.equal(periods[0].metrics.modelCalls,6);
+  assert.equal(periods[0].metrics.costUsd,0.001464);
+  assert.equal(periods[1].metrics.runs,1);
+  assert.equal(periods[2].metrics,null);
+  assert.equal(periods.reduce((n,r)=>n+(r.metrics?.runs||0),0),4);
+  const {click,root}=await mount(()=>({...data(rows.slice(0,4)),rates,source:{...range,window:"24h"}}));
+  click("[data-page=cost]");
+  click("[data-dimension=time]");
+  assert.equal(root.querySelectorAll(".history tbody tr").length,24);
+  assert.match(root.querySelector(".history").textContent,/\$0\.001464/);
 });

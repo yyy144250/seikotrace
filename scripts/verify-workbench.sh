@@ -21,6 +21,7 @@ SEIKOTRACE_WORKBENCH_OUT="$work" sh scripts/verify-python.sh
   npm install --prefix . --ignore-scripts --no-save --no-audit --no-fund ./seikotrace-*.tgz
   uv venv --no-project --python "${UV_PYTHON:-3.12}" .venv
   uv pip install --python .venv/bin/python --strict ./seikotrace-*.whl
+  cp "$root/examples/sqlite-workbench/example.py" "$root/examples/sqlite-workbench/read.mjs" .
   env -i PATH="$PATH" HOME="$work/home" node "$root/scripts/verify-workbench.mjs"
 )
 mkdir -p artifacts/workbench

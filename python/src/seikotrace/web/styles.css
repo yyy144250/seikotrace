@@ -207,3 +207,7 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
   .duo { grid-template-columns:minmax(0,1fr); }
 }
 @media(max-width:360px) { .toolbar .brand svg,.spacer { display:none; } .toolbar { justify-content:space-between; } }
+
+.history td:first-child { white-space:nowrap; }
+.history .volume { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
+.history .volume .track { width:85px; margin:0; }

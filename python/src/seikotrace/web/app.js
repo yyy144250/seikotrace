@@ -38,14 +38,14 @@ export function start(root, read) {
   const inspecting=()=>state.detail || state.page==="compare";
   const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary") ||
     root.querySelector("details[open]") || win.getSelection()?.type==="Range";
-  function body(page,rows) {
+  function body(page,rows,range) {
     if (!rows.length) return empty("当前范围没有运行",sourceWindow?"可换一个应用或扩大查询时间范围。":"试试选择全部时间。");
     try {
       const data=report(rows,db.rates,{
         cost:page===overview || page===cost,
         context:page===overview || page===contextPage,
       });
-      return page(data,state,db.rates);
+      return page(data,state,db.rates,range);
     } catch(e) {
       if (e instanceof RangeError) return empty("当前统计范围过大","缩短时间范围或拆分日志后重试。仍可切换到运行记录查看单次详情。");
       throw e;
@@ -62,7 +62,8 @@ export function start(root, read) {
     if(!db && !sourceWindow) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
     if (!sourceWindow && !db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
     const [title,page]=pages[state.page];
-    const rows=windowed(db?.groups.get(state.scope) || [],state.days);
+    const now=Date.now();
+    const rows=windowed(db?.groups.get(state.scope) || [],state.days,now);
     if (state.detail && db) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
     const [app,env,operation]=(state.scope||"").split(" · ");
     const source=db?.source;
@@ -70,7 +71,7 @@ export function start(root, read) {
       ${app?html`<div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div>`:""}
       ${source?html`<div class="caption">应用数据 · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
       </div>${range()}</div>
-      ${db?body(page,rows):""}`;
+      ${db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
   }
   function draw() {
     let view;

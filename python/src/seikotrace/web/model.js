@@ -44,5 +44,5 @@ export function report(records, rates, {cost=true,context=true}={}) {
 
 export function windowed(group, days, now=Date.now()) {
   if (!days) return group;
-  return group.filter(r=>r.run.startedAt >= now - days * 86400000 && r.run.startedAt <= now);
+  return group.filter(r=>r.run.startedAt >= now - days * 86400000 && r.run.startedAt < now);
 }

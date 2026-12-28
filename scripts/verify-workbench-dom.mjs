@@ -64,6 +64,9 @@ try {
     page("cost");
     assert(find("main").textContent.includes(run.spans.find(s => s.kind === "model").model));
     assert.match(find("main").textContent, /\$\d/);
+    find("[data-dimension=time]").click();
+    assert.match(find(".history").textContent, /模型调用/);
+    find("[data-dimension=models]").click();
 
     page("compare");
     assert.equal(root.querySelector("[data-verdict]"), null);
