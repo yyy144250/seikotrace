@@ -6,8 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "seikotrace"
 version = "0.1.0"
 description = "Local, in-process context and cost analysis for Python agents"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]

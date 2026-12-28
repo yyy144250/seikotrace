@@ -1,6 +1,15 @@
 # SeikoTrace
 
-在 Node.js 服务里查清 Agent 的工具结果去了哪些请求、哪些内容被反复携带，以及改动后完成一次业务的成本有没有下降。单个 ESM 包，运行时无第三方依赖。无需采集器、数据库、SeikoGW 或桌面应用。
+在 Python 或 Node.js 服务里查清 Agent 的工具结果去了哪些请求、哪些内容被反复携带，以及改动后完成一次业务的成本有没有下降。两个 SDK 共用 [v1 数据协议](contracts/README.md)，各自可以在应用进程内完成采集和分析。无需采集器、数据库、SeikoGW 或桌面应用。
+
+## 选择服务端语言
+
+| 服务 | 安装与验证 | 可以从这里入手 |
+|---|---|---|
+| Python 3.10+ | [Python SDK](python/README.md)，有 uv 时运行 `sh scripts/verify-python.sh` | [LangChain 构建体积诊断](examples/python/langchain-agent) 与 [LangGraph 异步工单分派](examples/python/langgraph-agent) |
+| Node.js 22+ | 在仓库运行 `npm ci --ignore-scripts` 和 `npm run verify` | [TypeScript LangChain 服务](examples/langchain-service) |
+
+Python 入口只需要 wheel 和应用已有的框架。希望检查两端互通时，在具备 Node.js、npm 和 uv 的环境运行 `npm ci --ignore-scripts` 与 `npm run verify:interop`。验证使用独立安装的 wheel、本机模拟模型与合成数据，检查双向 JSONL、成本、重复发送量和业务回归。不会发起付费请求。
 
 ## 先看一个实际问题
 
@@ -16,7 +25,7 @@
 
 [独立 LangChain 示例](examples/langchain-service/README.md) 使用真实框架、工具和 HTTP，模型决策、费用和 Token 由本地模拟服务生成。结果仅用于演示如何验证改动。
 
-## 五分钟运行
+## 五分钟运行 Node.js 版
 
 SDK 要求 Node.js 22+，示例用 Node.js 22.22.2。以下命令在 macOS 或 Linux 终端执行。首次安装需访问 npm 获取开发和示例依赖。
 

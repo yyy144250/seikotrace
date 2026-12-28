@@ -29,7 +29,7 @@ for app do
   done
 done
 
-python=${UV_PYTHON:-$(command -v python3)}
+python=${UV_PYTHON:-3.12}
 tmp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 case "$tmp/" in
   "$root/"*) echo "Choose a TMPDIR outside the checkout" >&2; exit 1 ;;
@@ -67,14 +67,37 @@ import seikotrace
 assert Path(seikotrace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 app, path = sys.argv[1:]
 cases = json.loads(Path(path).read_text(encoding="utf-8"))
+out = Path(path).parent
+rates = [dict(provider="demo", model="mini", input=2, cached=2, output=4)]
+(out / "demo-rates.json").write_text(json.dumps(rates), encoding="utf-8")
 expected = {"baseline": "ok", "optimized": "ok", "clipped": "error"}
 assert cases.keys() == expected.keys()
 for mode, status in expected.items():
     run = cases[mode]["run"]
     assert (run["app"], run["status"]) == (app, status)
     assert cases[mode]["flow"]["transport"] == {"attempts": 3, "returned": 3, "errors": 0}
+    seikotrace.Journal(out / f"{app}-{mode}.jsonl").append(cases[mode])
+    seikotrace.Journal(out / f"{app}-cases.jsonl").append(cases[mode])
+    assert not run.get("dropped") and not cases[mode]["flow"]["dropped"]
+for mode, verdict in [("optimized", "observed"), ("clipped", "regression")]:
+    report = seikotrace.compare_context(cases["baseline"], cases[mode], rates)
+    assert report["verdict"] == verdict
+    (out / f"{app}-{mode}-report.json").write_text(
+        json.dumps({"metering": "simulated", "comparison": report}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 print(f"{app}: verified 3 runs from installed wheel")
 PY
+    {
+      echo "$app · 本机模拟模型与演示计量，不能用于真实账单"
+      run_local -m seikotrace summary "$work/$app-baseline.jsonl" --rates "$work/demo-rates.json"
+      for variant in optimized clipped; do
+        echo "baseline → $variant"
+        run_local -m seikotrace compare "$work/$app-baseline.jsonl" "$work/$app-$variant.jsonl" \
+          --rates "$work/demo-rates.json"
+      done
+    } > "$work/$app.txt"
+    cat "$work/$app.txt"
   )
 done
 
@@ -82,4 +105,9 @@ if [ "${SEIKOTRACE_INTEROP:-0}" = 1 ]; then
   node scripts/verify-interop.mjs "$work/$1/.venv/bin/python" "$work" "$@"
 fi
 mkdir -p artifacts/python
-cp "$wheel" "$work"/*.json artifacts/python/
+cp "$wheel" "$work"/*.json "$work"/*.txt artifacts/python/
+for app do
+  for mode in cases baseline optimized clipped; do
+    install -m 600 "$work/$app-$mode.jsonl" artifacts/python/
+  done
+done
