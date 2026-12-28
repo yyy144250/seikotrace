@@ -12,3 +12,5 @@ coverage/
 *.tsbuildinfo
 __pycache__/
 .venv/
+artifacts/
+examples/langchain-service/comparison.json

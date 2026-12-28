@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { DiagnosisRequest } from "./bundle.ts";
 import { rates, type diagnose } from "./diagnose.ts";
-import { compareRuns, formatComparison, formatReport } from "seikotrace";
+import { compareRuns, contextTimeline, formatComparison, formatReport } from "seikotrace";
 import { startService } from "./server.ts";
 
 const service = await startService();
@@ -29,9 +29,11 @@ async function sample(mode: DiagnosisRequest["mode"], scenario: DiagnosisRequest
   const receipts = result.received.flatMap(round => round.tools).filter(t => t.name === "read_bundle");
   assert.equal(receipts.length, bundle.sentCopies);
   assert.equal(receipts.reduce((total, t) => total + t.bytes, 0), bundle.sentBytes);
+  const timeline = contextTimeline(flow);
+  assert.deepEqual(timeline.map(t=>t.matchedBytes),result.received.map(r=>r.tools.reduce((n,t)=>n+t.bytes,0)));
   return {
     pair: {caseId:scenario, run},
-    evidence: {mode,scenario,report:result.report,received:result.received},
+    evidence: {mode,scenario,report:result.report,received:result.received,timeline},
     outcome: result.outcome,
     row: {
       scenario, mode, status: run.status, models: metrics.modelCalls, tools: metrics.toolCalls,

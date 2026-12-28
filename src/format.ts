@@ -1,5 +1,6 @@
 import type { Comparison } from "./compare.js";
 import type { Report } from "./tracer.js";
+import { contextTimeline } from "./timeline.js";
 
 const status = {ok:"成功", error:"失败", canceled:"取消", unknown:"未标记"};
 const reasons = {
@@ -9,7 +10,7 @@ const reasons = {
 };
 
 function usd(value: number | null) {
-  return value === null ? "未知" : "$" + Number(value.toPrecision(10)).toLocaleString("en-US", {
+  return value === null ? "未知" : (value < 0 ? "-$" : "$") + Math.abs(Number(value.toPrecision(10))).toLocaleString("en-US", {
     minimumFractionDigits: 6, maximumFractionDigits: 12
   });
 }
@@ -21,11 +22,17 @@ export function formatReport({run, metrics: m, flow, insights}: Report): string 
     `计量 ${m.metered}/${m.modelCalls} · 已知输入 ${m.metered ? m.input : "未知"} · 输出 ${m.metered ? m.output : "未知"} Token`,
     `计价 ${m.priced}/${m.modelCalls} · ${m.coverage === "full" ? "估算成本" : "已计价小计"} ${usd(m.costUsd)}`,
   ];
-  const sent = flow.events.filter(e => e.stage === "sent").sort((a,b) => a.requestIndex! - b.requestIndex!);
-  if (sent.length) lines.push(`观察到 ${sent.length} 次 HTTP 返回 · ${sent.map(e=>e.httpStatus).join(" → ")}`);
+  const sent = contextTimeline(flow);
+  if (flow.localHits) lines.push(`框架本地缓存命中 ${flow.localHits} 次，沿用已有回复。`);
+  if (sent.length) lines.push("出站顺序 · 只统计匹配到的工具原文字节，含重试");
+  for (const t of sent) {
+    const tools = t.tools.map(i => i.name + (i.copies > 1 ? " × " + i.copies : "")).join("、");
+    lines.push(`  #${t.requestIndex} · HTTP ${t.httpStatus} · 首次 ${t.firstSeenBytes} · 跨请求 ${t.carriedBytes} · 同次重复 ${t.duplicateBytes}` +
+      (t.unknown ? ` · 未匹配 ${t.unknown} 份` : "") + (tools ? " · " + tools : ""));
+  }
   if (flow.sources.length) lines.push("工具结果按已匹配的原文统计，每行对应一次工具返回。");
   for (const s of [...flow.sources].sort((a,b)=> b.sentBytes - a.sentBytes)) {
-    const requests = sent.filter(e=>e.toolIds.includes(s.toolId)).map(e=>"#" + e.requestIndex);
+    const requests = sent.filter(e=>e.tools.some(t=>t.toolId === s.toolId)).map(e=>"#" + e.requestIndex);
     const detail = requests.length
       ? `出站 ${s.sentCopies} 份，共 ${s.sentBytes} 字节（${requests.join("、")}）`
       : "未核实出站";
