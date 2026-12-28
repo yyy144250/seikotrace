@@ -32,7 +32,9 @@ function waterfall(run,flow) {
 }
 
 export function detail(record,rates,parent) {
-  const back=html`<div><button class="link" id="back">${icon("back")}返回${parent}</button></div>`;
+  const back=html`<div class="between"><button class="link" id="back">${icon("back")}返回${parent}</button>
+    ${record?html`<div class="actions"><button class="btn" data-side="before">设为调整前</button>
+      <button class="btn" data-side="after">设为调整后</button></div>`:""}</div>`;
   if(!record) return html`${back}${empty("当前范围内找不到这次运行","日志或时间范围已变化，请返回重新选择。")}`;
   const {run:r,flow:f}=record;
   const {metrics:m,context:c}=report([record],rates);

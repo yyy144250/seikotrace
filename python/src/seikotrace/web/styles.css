@@ -172,3 +172,16 @@ h2.mono { font-size:16px; font-weight:650; }
 .ledger .track { margin-left:auto; width:95px; }
 .ledger+.caption { margin-top:12px; }
 summary { cursor:pointer; color:var(--brand); font-size:13px; font-weight:550; padding-top:14px; }
+
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0; }
+.pair>div { min-width:0; }
+.pair label { display:block; font-size:13px; font-weight:560; margin-bottom:6px; }
+.pair select { width:100%; }
+.pair .link { margin-top:8px; font-size:12px; text-align:left; max-width:100%; }
+.primary { background:var(--brand); color:#fff; font-size:13px; padding:8px 16px; border-radius:8px; font-weight:550; }
+.primary:enabled:hover { background:#056557; }
+.result h3 { margin-top:20px; }
+[data-verdict=regression] h2 { color:var(--bad); }
+[data-verdict=observed] h2 { color:var(--brand); }
+.tool-delta { border-top:1px solid var(--line); font-size:13px; margin-top:10px; padding-top:10px; }
+@media(max-width:750px){ .pair { grid-template-columns:minmax(0,1fr); } }

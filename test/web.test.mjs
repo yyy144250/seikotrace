@@ -126,3 +126,31 @@ test("ledger attributes every model call once and distinguishes unknowns from ze
   none.click("[data-page=cost]");
   assert.match(none.root.textContent,/--rates rates.json/);
 });
+
+test("comparison requires two independent runs, explicit consent and sufficient evidence",async()=>{
+  const after=structuredClone(fixture);
+  after.run.traceId="b".repeat(32);
+  const {dom,click,root,app}=await mount(()=>({...data([fixture,after]),rates}));
+  click(".column");
+  click("[data-side=after]");
+  function choose(id,value) {
+    const el=root.querySelector(id);
+    el.value=value;
+    el.dispatchEvent(new dom.window.Event("change",{bubbles:true}));
+  }
+  choose("#before",after.run.traceId);
+  assert.ok(root.querySelector("#confirm").disabled);
+  choose("#before",fixture.run.traceId);
+  assert.equal(root.querySelector("[data-verdict]"),null);
+  click("#confirm");
+  assert.ok(root.querySelector("[data-verdict=not_observed]"));
+  delete after.run.spans[2].usage;
+  await app.refresh();
+  assert.equal(root.querySelector("[data-verdict]"),null);
+  click("#confirm");
+  assert.ok(root.querySelector("[data-verdict=inconclusive]"));
+  after.run.status="error";
+  await app.refresh();
+  click("#confirm");
+  assert.ok(root.querySelector("[data-verdict=regression]"));
+});

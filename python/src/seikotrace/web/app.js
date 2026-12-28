@@ -4,13 +4,16 @@ import {runs} from "./runs.js";
 import {detail} from "./detail.js";
 import {contextPage} from "./context.js";
 import {cost} from "./cost.js";
+import {compare} from "./compare.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
 const pages = {
   overview:["运行概览",overview], runs:["运行记录",runs],
   context:["上下文",contextPage], cost:["费用分析",cost],
+  compare:["前后对比",compare],
 };
-const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:""});
+const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:"",
+  before:"",after:"",confirmed:false});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -39,7 +42,7 @@ export function start(root, read) {
       <div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div></div>
       <div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
         html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div></div>
-      ${rows.length ? page(state.page==="runs"?{records:rows}:report(rows,db.rates),state,db.rates) : empty("当前范围没有运行","试试选择全部时间。")}`;
+      ${rows.length ? page(["runs","compare"].includes(state.page)?{records:rows}:report(rows,db.rates),state,db.rates) : empty("当前范围没有运行","试试选择全部时间。")}`;
   }
   function draw() {
     let view;
@@ -64,7 +67,8 @@ export function start(root, read) {
     try {
       const next=snapshot(await read());
       db=next;
-      if (!db.groups.has(state.scope)) state.scope=db.groups.keys().next().value;
+      state.confirmed=false;
+      if (!db.groups.has(state.scope)) Object.assign(state,defaults(),{scope:db.groups.keys().next().value});
       updated=Date.now();
       error="";
     } catch(e) { error=Object.hasOwn(errors,e.message)?e.message:"network"; }
@@ -75,6 +79,7 @@ export function start(root, read) {
     const {id,value}=e.target;
     if (id==="scope") Object.assign(state,defaults(),{scope:value});
     else if(id==="tool") state.tool=value;
+    else if(id==="before" || id==="after") {state[id]=value;state.confirmed=false;}
     else if(id==="status" || id==="order") {state[id]=value;state.index=0;}
     else return;
     draw();
@@ -117,7 +122,12 @@ export function start(root, read) {
     }
     const {page,days,series,index}=el.dataset;
     if (page) {state.page=page;state.detail=null;}
-    else if (days) {state.days=Number(days);state.index=0;}
+    else if (days) {state.days=Number(days);state.index=0;state.confirmed=false;}
+    else if (el.id==="confirm") state.confirmed=true;
+    else if (el.dataset.side && state.detail) {
+      state[el.dataset.side]=state.detail;
+      Object.assign(state,{detail:null,page:"compare",confirmed:false});
+    }
     else if (index) state.index=Number(index);
     else if (series) state.series=series;
     else if (el.dataset.dimension) state.dimension=el.dataset.dimension;
