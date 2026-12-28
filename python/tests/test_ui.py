@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
@@ -177,3 +178,122 @@ class WorkbenchTests(unittest.TestCase):
                     main(["ui", *flags])
                 self.assertNotIn("PRIVATE", err.getvalue())
             serve.assert_not_called()
+
+    def test_sqlite_source_windows_and_reload(self):
+        now = 1_700_000_000_000
+        hour = 3_600_000
+        sample = record()
+        sample["run"]["startedAt"] = now - 24 * hour
+        with closing(sqlite3.connect(self.a)) as db:
+            db.execute("CREATE TABLE runs (started INTEGER, payload TEXT)")
+            db.execute("INSERT INTO runs VALUES (?, ?)", (sample["run"]["startedAt"], json.dumps(sample)))
+            db.commit()
+        calls = []
+
+        def read(*, start_ms, end_ms, limit):
+            calls.append((start_ms, end_ms, limit))
+            with closing(sqlite3.connect(self.a)) as db:
+                for (payload,) in db.execute(
+                    "SELECT payload FROM runs WHERE started >= ? AND started < ? LIMIT ?",
+                    (start_ms, end_ms, limit),
+                ):
+                    yield json.loads(payload)
+
+        self.rates.write_text(json.dumps(RATES), encoding="utf-8")
+        self.start(read=read, rates=self.rates, demo=True)
+        with patch.object(ui, "time_ns", return_value=now * 1_000_000 + 999_999):
+            for key, hours in ((None, 24), ("1h", 1), ("24h", 24), ("7d", 168), ("30d", 720)):
+                target = "/api/snapshot" + (f"?window={key}" if key else "")
+                data = json.loads(self.request(200, target, headers=[self.auth]))
+                start = now - hours * hour
+                self.assertEqual(calls.pop(), (start, now, 10_001))
+                self.assertEqual(data, {"version": 1, "demo": True, "rates": RATES,
+                                        "records": [] if hours == 1 else [sample],
+                                        "source": {"window": key or "24h", "from": start, "until": now}})
+            self.rates.write_text("PRIVATE", encoding="utf-8")
+            self.source_error("rates", "7d")
+
+    def source_error(self, code, key=None):
+        target = "/api/snapshot" + (f"?window={key}" if key else "")
+        body = self.request(422, target, headers=[self.auth])
+        self.assertEqual(json.loads(body), {"error": code, "window": key or "24h"})
+
+    def test_no_query_before_authorization_or_outside_allowlist(self):
+        calls = []
+        self.start(read=lambda **kwargs: calls.append(kwargs) or [])
+        self.request(401)
+        self.request(401, "/api/snapshot?window=7d")
+        self.request(403, headers=[self.auth, ("Origin", "null")])
+        self.request(403, headers=[self.auth], host="localhost")
+        self.request(405, method="POST", headers=[self.auth])
+        for query in ("", "window=1d", "window=24H", "window=24h&window=7d",
+                      "window=7d&limit=1", "window=%31h", "sql=PRIVATE"):
+            self.request(404, "/api/snapshot?" + query, headers=[self.auth])
+        self.assertEqual(calls, [])
+        self.start(self.a)
+        self.request(404, "/api/snapshot?window=24h", headers=[self.auth])
+        self.assertNotIn("source", self.snapshot())
+
+    def test_source_rejects_bad_rows_and_redacts_callback_errors(self):
+        def fail():
+            yield record()
+            raise RuntimeError("PRIVATE database driver")
+
+        def read(**bounds):
+            if rows is None:
+                raise OSError("PRIVATE connection")
+            return rows
+
+        self.start(read=read)
+        with patch.object(ui, "time_ns", return_value=86_400_010 * 1_000_000):
+            for rows in (None, "", {}, [dict(record(), content="PRIVATE")], fail()):
+                self.source_error("source")
+            for when in (9, 86_400_010):
+                rows = [record()]
+                rows[0]["run"]["startedAt"] = when
+                self.source_error("source")
+            rows = [record(), record()]
+            self.source_error("duplicate")
+            rows = [record(), record(2)]
+            for item in rows:
+                item["run"]["spans"][1]["requestId"] = "12345678-1234-1234-1234-123456789abc"
+            self.source_error("duplicate")
+            rows = [record()]
+            self.assertEqual(self.snapshot()["records"], rows)
+
+    def test_source_limits_and_early_cursor_release(self):
+        closed = Event()
+
+        def read(*, start_ms, end_ms, limit):
+            try:
+                for index in range(1, limit + 1):
+                    item = record(index)
+                    item["run"]["startedAt"] = end_ms - 1
+                    yield item
+                raise RuntimeError("read past limit")
+            finally:
+                closed.set()
+
+        self.start(read=read)
+        self.source_error("limit", "30d")
+        self.assertTrue(closed.is_set())
+        closed.clear()
+        with patch.object(ui, "_MAX_BYTES", 1):
+            self.source_error("limit")
+        self.assertTrue(closed.is_set())
+
+    def test_public_source_entry_point(self):
+        def read(**bounds):
+            return []
+
+        with patch.object(ui._Server, "serve_forever", autospec=True) as run:
+            with redirect_stdout(io.StringIO()) as out:
+                ui.serve_workbench(read, rates=str(self.rates))
+            server = run.call_args.args[0]
+            self.assertEqual((server.read, server.paths, server.demo, server.rates), (read, (), False, self.rates))
+            self.assertEqual(out.getvalue(), f"http://{server.host}/#{server.token}\n")
+            run.reset_mock()
+            for invalid in ({"read": None}, {"read": read, "demo": "PRIVATE"}, {"read": read, "port": -1}):
+                with self.assertRaises((TypeError, ValueError)):
+                    ui.serve_workbench(**invalid)
+            run.assert_not_called()

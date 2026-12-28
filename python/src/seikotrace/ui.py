@@ -1,4 +1,4 @@
-"""Read-only loopback workbench for local v1 journals."""
+"""Read-only loopback workbench for v1 journals or a caller-owned data source."""
 
 import json
 import os
@@ -6,16 +6,21 @@ import re
 import secrets
 import signal
 import stat
+from collections.abc import Mapping
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from inspect import isasyncgenfunction, iscoroutinefunction
 from pathlib import Path
 from threading import Lock
+from time import time_ns
 
+from .contract import parse_context_record
 from .cost import _rates as validate_rates
 from .journal import Journal, JournalError, _unique_keys
 
 
 _WEB = Path(__file__).with_name("web")
+_WINDOWS = {"1h": 3_600_000, "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000}
 _MAX_RECORDS = 10_000
 _MAX_BYTES = 32 * 1024 * 1024
 _MAX_RATES = 1024 * 1024
@@ -56,41 +61,68 @@ def _read_rates(path):
         raise _SnapshotError("rates") from None
 
 
-def _records(paths):
+def _journal_rows(paths):
     if len(paths) > 16:
         raise _SnapshotError("limit")
-    records = []
-    traces, requests = set(), set()
-    size = 0
     try:
         for path in paths:
-            start = len(records)
+            empty = True
             with closing(Journal(path, max_bytes=_MAX_BYTES).read()) as rows:
                 for record in rows:
-                    line = _json(record)
-                    size += len(line) + 1  # compact UTF-8 JSON plus LF
-                    if len(records) >= _MAX_RECORDS or size > _MAX_BYTES:
-                        raise _SnapshotError("limit")
-                    run = record["run"]
-                    if run["traceId"] in traces:
-                        raise _SnapshotError("duplicate")
-                    traces.add(run["traceId"])
-                    for span in run["spans"]:
-                        if "requestId" in span:
-                            if span["requestId"] in requests:
-                                raise _SnapshotError("duplicate")
-                            requests.add(span["requestId"])
-                    records.append(line)
+                    empty = False
+                    yield record
             # Journal deliberately treats a missing file as empty. A multi-file
             # report must not silently omit one of its inputs.
-            if len(paths) > 1 and len(records) == start:
-                if not stat.S_ISREG(path.lstat().st_mode):
-                    raise _SnapshotError("journal")
+            if len(paths) > 1 and empty and not stat.S_ISREG(path.lstat().st_mode):
+                raise _SnapshotError("journal")
     except JournalError as exc:
         code = "limit" if str(exc) == "Journal exceeds max_bytes" else "journal"
         raise _SnapshotError(code) from None
     except (OSError, ValueError, RecursionError):
         raise _SnapshotError("journal") from None
+
+
+def _source_rows(read, start_ms, end_ms):
+    try:
+        rows = read(start_ms=start_ms, end_ms=end_ms, limit=_MAX_RECORDS + 1)
+        if isinstance(rows, (str, bytes, bytearray, Mapping)):
+            raise ValueError()
+        try:
+            for raw in rows:
+                record = parse_context_record(raw)
+                if not start_ms <= record["run"]["startedAt"] < end_ms:
+                    raise ValueError()
+                yield record
+        finally:
+            # In particular, release a database cursor on early rejection.
+            close = getattr(rows, "close", None)
+            if close is not None:
+                close()
+    except Exception:
+        # Driver failures may include SQL, credentials, or part of a row.
+        raise _SnapshotError("source") from None
+
+
+def _records(rows):
+    records = []
+    traces, requests = set(), set()
+    size = 0
+    with closing(rows):
+        for record in rows:
+            line = _json(record)
+            size += len(line) + 1  # compact UTF-8 JSON plus LF
+            if len(records) >= _MAX_RECORDS or size > _MAX_BYTES:
+                raise _SnapshotError("limit")
+            run = record["run"]
+            if run["traceId"] in traces:
+                raise _SnapshotError("duplicate")
+            traces.add(run["traceId"])
+            for span in run["spans"]:
+                if "requestId" in span:
+                    if span["requestId"] in requests:
+                        raise _SnapshotError("duplicate")
+                    requests.add(span["requestId"])
+            records.append(line)
     return b",".join(records)
 
 
@@ -139,7 +171,11 @@ class _Handler(BaseHTTPRequestHandler):
         if self.requestline.split()[1] != self.path:
             return self._send(404)
         if self.path == "/api/snapshot":
-            return self._snapshot()
+            return self._snapshot("24h" if self.server.read is not None else None)
+        if self.server.read is not None and self.path.startswith("/api/snapshot?window="):
+            window = self.path.partition("=")[2]
+            if window in _WINDOWS:
+                return self._snapshot(window)
         if self.path in ("/", "/index.html"):
             asset, mime = _WEB / "index.html", "text/html"
         elif re.fullmatch(r"/[a-z][a-z0-9-]*\.(js|css)", self.path):
@@ -155,20 +191,31 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(404)
         self._send(200, data, mime)
 
-    def _snapshot(self):
+    def _snapshot(self, window):
         auth = self.headers.get_all("Authorization", [])
         if (len(auth) != 1 or not auth[0].isascii()
                 or not secrets.compare_digest(auth[0], "Bearer " + self.server.token)):
             return self._send(401)
         # Serialize refreshes so concurrent tabs do not multiply the memory bound.
         with self.server.refresh:
+            source = b""
+            if window is None:
+                rows = _journal_rows(self.server.paths)
+            else:
+                until = time_ns() // 1_000_000
+                start = until - _WINDOWS[window]
+                rows = _source_rows(self.server.read, start, until)
+                source = b',"source":' + _json({"window": window, "from": start, "until": until})
             try:
                 # Only hold serialized rows, and send nothing until all inputs validate.
-                body = b"".join((b'{"version":1,"records":[', _records(self.server.paths),
+                body = b"".join((b'{"version":1,"records":[', _records(rows),
                                  b'],"rates":', _json(_read_rates(self.server.rates)),
-                                 b',"demo":', _json(self.server.demo), b'}'))
+                                 b',"demo":', _json(self.server.demo), source, b'}'))
             except _SnapshotError as exc:
-                return self._send(422, _json({"error": str(exc)}), "application/json")
+                error = {"error": str(exc)}
+                if window is not None:
+                    error["window"] = window
+                return self._send(422, _json(error), "application/json")
             self._send(200, body, "application/json")
 
 
@@ -176,8 +223,9 @@ class _Server(ThreadingHTTPServer):
     # Let server_close drain active responses before the CLI exits.
     daemon_threads = False
 
-    def __init__(self, paths=(), *, rates=None, port=0, demo=False):
-        self.paths = tuple(map(Path, paths)) or (Path("seikotrace.jsonl"),)
+    def __init__(self, paths=(), *, read=None, rates=None, port=0, demo=False):
+        self.read = read
+        self.paths = () if read is not None else tuple(map(Path, paths)) or (Path("seikotrace.jsonl"),)
         self.rates = rates
         self.demo = demo
         self.refresh = Lock()
@@ -192,7 +240,33 @@ class _Server(ThreadingHTTPServer):
 
 def serve(paths, *, rates, port, demo):
     """Run the CLI workbench in the foreground until Ctrl+C or SIGTERM."""
-    with _Server(paths, rates=rates, port=port, demo=demo) as server:
+    _serve(_Server(paths, rates=rates, port=port, demo=demo))
+
+
+def serve_workbench(read, *, rates=None, port=0, demo=False):
+    """Serve a caller-owned data source on loopback in the foreground.
+
+    Call from the main thread. Each authorized refresh invokes the synchronous
+    read(*, start_ms, end_ms, limit) on a request thread. Acquire a connection
+    there and yield v1 context dicts for start_ms <= run.startedAt < end_ms
+    (Unix milliseconds). Use the supplied limit of 10,001 to expose overflow.
+    Scope access in your query and set a database timeout. Reads are serialized.
+
+    Pass a local price-list path as rates. The printed URL grants read access.
+    Stop with Ctrl+C or SIGTERM. Active reads drain before this function returns.
+    """
+    if not callable(read) or iscoroutinefunction(read) or isasyncgenfunction(read):
+        raise TypeError("Expected a synchronous reader")
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("Expected a port from 0 to 65535")
+    if type(demo) is not bool:
+        raise TypeError("Expected a boolean demo flag")
+    path = None if rates is None else Path(rates)
+    _serve(_Server(read=read, rates=path, port=port, demo=demo))
+
+
+def _serve(server):
+    with server:
         previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
         try:
             print(f"http://{server.host}/#{server.token}", flush=True)

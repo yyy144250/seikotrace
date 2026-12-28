@@ -5,25 +5,47 @@ import { lstat, open } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { finished } from "node:stream/promises";
+import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { validateRates, type Rate } from "./cost.js";
 import { createJournal, parseLocalJSON } from "./journal.js";
 
 const host = "127.0.0.1";
+const maxRecords = 10000;
+const api = "/api/snapshot";
+const hours = {"1h":1, "24h":24, "7d":7*24, "30d":30*24};
+type DataWindow = keyof typeof hours;
 const maxBytes = 32 * 1024 * 1024;
 const maxRates = 1024 * 1024;
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
   "connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
-interface Options {
-  paths: string[];
+/** Unix milliseconds, inclusive from and exclusive until. Read up to limit, without truncating earlier. */
+export interface WorkbenchQuery {
+  readonly from: number;
+  readonly until: number;
+  readonly limit: number;
+}
+
+type Rows = AsyncIterable<unknown> | Iterable<unknown>;
+export interface WorkbenchOptions {
+  /** Run an authorized query restricted to this window. Return v1 context records. */
+  read: (query: WorkbenchQuery) => Rows | Promise<Rows>;
+  /** Optional local price file, reread on refresh. */
+  rates?: string;
+  demo?: boolean;
+  port?: number;
+}
+
+interface Settings {
   demo: boolean;
   rates?: string;
   port: number;
 }
+type Options = Settings & ({paths: string[]} | {read: WorkbenchOptions["read"]});
 
 class SnapshotError extends Error {
-  constructor(readonly code: "journal" | "limit" | "duplicate" | "rates") { super(code); }
+  constructor(readonly code: "journal" | "source" | "limit" | "duplicate" | "rates") { super(code); }
 }
 
 async function readRegular(path: string | URL, limit?: number) {
@@ -60,53 +82,77 @@ async function readRates(path: string): Promise<Rate[]> {
   }
 }
 
-async function snapshot({paths, rates, demo}: Options) {
-  if (paths.length > 16) throw new SnapshotError("limit");
+async function snapshot(options: Options, window?: DataWindow) {
   const traces = new Set<string>(), requests = new Set<string>();
   const records: string[] = [];
   let bytes = 0;
-  for (const path of paths) {
-    const start = records.length;
-    for await (const record of createJournal(path, {maxBytes}).read()) {
-      const line = JSON.stringify(record);
-      bytes += Buffer.byteLength(line) + 1; // Include the JSONL newline.
-      if (bytes > maxBytes || records.length >= 10000) throw new SnapshotError("limit");
-      if (traces.has(record.run.traceId)) throw new SnapshotError("duplicate");
-      traces.add(record.run.traceId);
-      for (const {requestId} of record.run.spans) {
-        if (!requestId) continue;
-        if (requests.has(requestId)) throw new SnapshotError("duplicate");
-        requests.add(requestId);
-      }
-      records.push(line);
+  function add(record: ContextRecord) {
+    const line = JSON.stringify(record);
+    bytes += Buffer.byteLength(line) + 1; // Include the JSONL newline.
+    if (bytes > maxBytes || records.length >= maxRecords) throw new SnapshotError("limit");
+    if (traces.has(record.run.traceId)) throw new SnapshotError("duplicate");
+    traces.add(record.run.traceId);
+    for (const {requestId} of record.run.spans) {
+      if (!requestId) continue;
+      if (requests.has(requestId)) throw new SnapshotError("duplicate");
+      requests.add(requestId);
     }
-    // Journal readers tolerate a missing first file. Never silently skip a shard.
-    if (paths.length > 1 && records.length === start && !(await lstat(path)).isFile())
-      throw new SnapshotError("journal");
+    records.push(line);
   }
-  const prices = rates ? await readRates(rates) : [];
+
+  let source;
+  if ("read" in options) {
+    window ??= "24h";
+    const until = Date.now(), from = until - hours[window] * 3600000;
+    source = {window, from, until};
+    // Keep the trusted bounds separate from the caller's copy of the query.
+    const rows = await options.read({from, until, limit:maxRecords + 1});
+    if (typeof rows === "string") throw new SnapshotError("source");
+    for await (const row of rows) {
+      const record = parseContextRecord(row);
+      if (record.run.startedAt < from || record.run.startedAt >= until) throw new SnapshotError("source");
+      add(record);
+    }
+  } else {
+    if (options.paths.length > 16) throw new SnapshotError("limit");
+    for (const path of options.paths) {
+      const start = records.length;
+      for await (const record of createJournal(path, {maxBytes}).read()) add(record);
+      // Journal readers tolerate a missing first file. Never silently skip a shard.
+      if (options.paths.length > 1 && records.length === start && !(await lstat(path)).isFile())
+        throw new SnapshotError("journal");
+    }
+  }
+  const prices = options.rates ? await readRates(options.rates) : [];
   // Keep only validated, serialized rows in memory. Send nothing until all passed.
-  return `{"version":1,"records":[${records.join(",")}],"rates":${JSON.stringify(prices)},"demo":${demo}}`;
+  const extra = source ? `,"source":${JSON.stringify(source)}` : "";
+  return `{"version":1,"records":[${records.join(",")}],"rates":${JSON.stringify(prices)},"demo":${options.demo}${extra}}`;
 }
 
 // Serialize refreshes across tabs, including writes to a slow client.
 function createRefresh(options: Options) {
   let tail = Promise.resolve();
-  return (res: ServerResponse) => {
+  function enqueue(res: ServerResponse, window?: DataWindow) {
     tail = tail.then(async () => {
       if (res.destroyed) return;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       try {
-        res.end(await snapshot(options));
+        res.end(await snapshot(options, window));
       } catch (error) {
-        const code = error instanceof SnapshotError ? error.code :
+        const code = error instanceof SnapshotError ? error.code : window ? "source" :
           error instanceof Error && error.message === "Journal exceeds maxBytes" ? "limit" : "journal";
-        res.writeHead(422).end(JSON.stringify({error:code}));
+        res.writeHead(422).end(JSON.stringify({error:code, window}));
       }
       await finished(res, {cleanup:true});
     }).catch(() => { res.destroy(); });
     return tail;
-  };
+  }
+  const targets = new Map<string,DataWindow>();
+  if ("read" in options) {
+    targets.set(api, "24h");
+    for (const name of Object.keys(hours) as DataWindow[]) targets.set(api + "?window=" + name, name);
+  }
+  return {enqueue, targets};
 }
 
 async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, refresh: ReturnType<typeof createRefresh>) {
@@ -124,11 +170,12 @@ async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, 
     return res.writeHead(403).end();
   if (req.method !== "GET") return res.writeHead(405, {Allow:"GET"}).end();
 
-  if (req.url === "/api/snapshot") {
+  const window = refresh.targets.get(req.url ?? "");
+  if (req.url === api || window) {
     const actual = Buffer.from(headers.authorization?.[0] ?? "");
     if (headers.authorization?.length !== 1 || actual.length !== auth.length || !timingSafeEqual(actual, auth))
       return res.writeHead(401).end();
-    return refresh(res);
+    return refresh.enqueue(res, window);
   }
 
   // Match the raw request target. Never resolve a user-supplied path or query.
@@ -144,7 +191,21 @@ async function respond(req: IncomingMessage, res: ServerResponse, auth: Buffer, 
   }
 }
 
-export async function startUI(options: Options) {
+/** Start the read-only loopback UI. Share the URL only with trusted users. Stop with server.close(). */
+export async function startWorkbench({read, rates, demo=false, port=0}: WorkbenchOptions) {
+  if (typeof read !== "function" || typeof demo !== "boolean" ||
+      !Number.isInteger(port) || port < 0 || port > 65535 ||
+      (rates !== undefined && (typeof rates !== "string" || !rates || rates.includes("\0"))))
+    throw new TypeError("Invalid workbench options");
+  return listen({read, rates, demo, port});
+}
+
+/** @internal CLI journal mode has no window parameter. */
+export function startUI({paths, rates, demo, port}: Settings & {paths: string[]}) {
+  return listen({paths, rates, demo, port});
+}
+
+async function listen(options: Options) {
   const token = randomBytes(32).toString("hex");
   const auth = Buffer.from("Bearer " + token);
   const refresh = createRefresh(options);

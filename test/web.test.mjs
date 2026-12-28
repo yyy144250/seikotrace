@@ -226,3 +226,38 @@ test("context capacity limits leave the time filter and cost analysis usable",as
   click("[data-page=cost]");
   assert.match(root.textContent,/8,194|8194/);
 });
+
+test("application-side time windows recover from a large initial query and never relabel stale data",async()=>{
+  const time=fixture.run.startedAt+1;
+  const snapshot=(window,hours,rows)=>({...data(rows),source:{window,from:time-hours*3600000,until:time}});
+  const requested=[];
+  const other=structuredClone(fixture);
+  other.run.traceId="8".repeat(32);
+  other.run.app="second";
+  const {root,click,app}=await mount(period=>{
+    requested.push(period);
+    if(period==="1h") return snapshot("1h",1,[fixture]);
+    if(period==="7d") return snapshot("7d",168,[other]);
+    if(period==="30d") return snapshot("30d",720,[]);
+    throw Object.assign(Error("limit"),{window:"24h"});
+  });
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  assert.match(root.querySelector("[role=alert]").textContent,/10,000/);
+  click("[data-window='1h']");
+  await settle();
+  assert.equal(root.querySelectorAll(".column").length,1);
+  await app.refresh();
+  click("[data-window='24h']");
+  await settle();
+  assert.equal(root.querySelector("[data-window='1h']").getAttribute("aria-pressed"),"true");
+  assert.match(root.textContent,/上次读取/);
+  click("[data-window='7d']");
+  await settle();
+  assert.match(root.textContent,/没有运行/);
+  assert.equal(root.querySelector("#scope").value,"demo · test · 诊断");
+  click("[data-window='30d']");
+  await settle();
+  assert.ok(root.querySelector("[data-window='1h']"));
+  assert.deepEqual(requested,[undefined,"1h","1h","24h","7d","30d"]);
+  await assert.rejects(loadLocal("a".repeat(64),"all"),/source/);
+});

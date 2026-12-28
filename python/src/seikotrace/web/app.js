@@ -1,4 +1,4 @@
-import {snapshot, report, windowed} from "./model.js";
+import {snapshot, report, windowed, windows} from "./model.js";
 import {overview} from "./overview.js";
 import {runs} from "./runs.js";
 import {detail} from "./detail.js";
@@ -22,6 +22,8 @@ const errors = {
   rates:"请检查价格表的字段、单价和重复的供应商与模型。",
   network:"未能连接本机服务。确认终端中的工作台仍在运行。",
   format:"无法校验这份数据，请核对日志版本和内容。",
+  source:"应用数据读取失败，请检查查询权限、时间范围和返回的记录格式。",
+  capacity:"查询超过 10,000 次运行或 32 MiB。请缩短时间，或在数据源中缩小范围。",
 };
 const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
   <rect width="32" height="32" rx="9" fill="#087e70"/>
@@ -32,12 +34,12 @@ export function start(root, read) {
   const doc=root.ownerDocument, win=doc.defaultView;
   let timer=null;
   const state={page:"overview",scope:null,days:0,series:"tokens",dimension:"models",...defaults()};
-  let db, updated, error="", busy=false;
+  let db, updated, error="", busy=false, sourceWindow;
   const inspecting=()=>state.detail || state.page==="compare";
   const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary") ||
     root.querySelector("details[open]") || win.getSelection()?.type==="Range";
   function body(page,rows) {
-    if (!rows.length) return empty("当前范围没有运行","试试选择全部时间。");
+    if (!rows.length) return empty("当前范围没有运行",sourceWindow?"可换一个应用或扩大查询时间范围。":"试试选择全部时间。");
     try {
       const data=report(rows,db.rates,{
         cost:page===overview || page===cost,
@@ -49,18 +51,26 @@ export function start(root, read) {
       throw e;
     }
   }
+  function range() {
+    if (sourceWindow) return html`<div class="segment range" aria-label="查询应用数据">
+      ${[["1h","1 小时"],["24h","24 小时"],["7d","7 天"],["30d","30 天"]].map(([w,label])=>
+        html`<button data-window="${w}" aria-pressed="${w===sourceWindow}" ${busy?"disabled":""}>${label}</button>`)}</div>`;
+    return html`<div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
+      html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div>`;
+  }
   function content() {
-    if(!db) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
-    if (!db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
+    if(!db && !sourceWindow) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
+    if (!sourceWindow && !db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
     const [title,page]=pages[state.page];
-    const rows=windowed(db.groups.get(state.scope) || [],state.days);
-    if (state.detail) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
-    const [app,env,operation]=state.scope.split(" · ");
+    const rows=windowed(db?.groups.get(state.scope) || [],state.days);
+    if (state.detail && db) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
+    const [app,env,operation]=(state.scope||"").split(" · ");
+    const source=db?.source;
     return html`<div class="heading between"><div><h1>${title}</h1>
-      <div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div></div>
-      <div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
-        html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div></div>
-      ${body(page,rows)}`;
+      ${app?html`<div class="caption scope">${app} <span>/</span> ${env} <span>/</span> ${operation}</div>`:""}
+      ${source?html`<div class="caption">应用数据 · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
+      </div>${range()}</div>
+      ${db?body(page,rows):""}`;
   }
   function draw() {
     let view;
@@ -72,7 +82,7 @@ export function start(root, read) {
       </select>${icon("down")}</div>` : ""}
       <div class="spacer"></div>
       ${db?.demo?html`<span class="demo">模拟计量</span>`:""}
-      <span class="source" role="status">${error?"读取异常":"本机日志"}${updated?" · "+timestamp(updated,false):""}</span>
+      <span class="source" role="status">${error?"读取异常":sourceWindow?"应用数据":"本机日志"}${updated?" · "+timestamp(updated,false):""}</span>
       <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒重读日志，查看详情、对比或编辑时暂停">
         ${timer===null?"自动刷新":inspecting()?"已暂停":"每 15 秒"}</button>
       <button class="square" id="refresh" title="刷新日志" aria-label="刷新日志" ${busy?"disabled":""}>${icon("refresh")}</button>
@@ -80,16 +90,19 @@ export function start(root, read) {
     <nav class="wrap" aria-label="工作台">${Object.entries(pages).map(([key,[name]])=>html`<button data-page="${key}" aria-current="${key===state.page?"page":"false"}">${icon(key)}${name}</button>`)}</nav></header>
     <main class="wrap">${error?html`<div role="alert">${updated?"当前仍显示上次读取的记录。":""}${errors[error] || errors.format}</div>`:""}${view}</main>`;
   }
-  async function refresh(auto=false) {
+  async function refresh(auto=false,requested=sourceWindow) {
     if (busy || auto && paused()) return;
     busy=true;
-    if (!db) draw();
+    if (!db || requested!==sourceWindow) draw();
     else root.querySelector("#refresh").disabled=true;
     try {
-      const data=await read();
+      const data=await read(requested);
       if (auto && (timer===null || paused())) return;
-      const next=snapshot(data);
+      const next=snapshot(data,requested);
+      if (next.source && state.scope && !next.groups.has(state.scope)) next.groups.set(state.scope,[]);
+      if (requested!==sourceWindow) state.index=0;
       db=next;
+      sourceWindow=next.source?.window;
       state.confirmed=false;
       if (!db.groups.has(state.scope)) Object.assign(state,defaults(),{scope:db.groups.keys().next().value});
       updated=Date.now();
@@ -97,6 +110,8 @@ export function start(root, read) {
     } catch(e) {
       if (auto && (timer===null || paused())) return;
       error=Object.hasOwn(errors,e?.message)?e.message:"network";
+      if(!db && Object.hasOwn(windows,e?.window)) sourceWindow=e.window;
+      if(sourceWindow && error==="limit") error="capacity";
     } finally {
       busy=false;
       root.querySelector("#refresh").disabled=false;
@@ -144,6 +159,7 @@ export function start(root, read) {
     const el=e.target.closest("button") || e.target.closest("tr[data-run]");
     if(!el) return;
     if(el.id==="refresh") return refresh();
+    if(el.dataset.window) return refresh(false,el.dataset.window);
     if(el.id==="auto") {
       if(timer===null) timer=win.setInterval(()=>refresh(true),15000);
       else { win.clearInterval(timer); timer=null; }
@@ -184,12 +200,18 @@ export function start(root, read) {
   return {ready:refresh(),refresh};
 }
 
-export async function loadLocal(token) {
+export async function loadLocal(token,period) {
   if(!/^[a-f0-9]{64}$/.test(token)) throw Error("auth");
-  const response=await fetch("/api/snapshot",{headers:{Authorization:"Bearer "+token},
+  if(period!==undefined && !Object.hasOwn(windows,period)) throw Error("source");
+  const path=period?"/api/snapshot?window="+period:"/api/snapshot";
+  const response=await fetch(path,{headers:{Authorization:"Bearer "+token},
     cache:"no-store",credentials:"omit",redirect:"error",mode:"same-origin"});
   if(response.status===401 || response.status===403) throw Error("auth");
-  if(!response.ok) throw Error(response.status===422?(await response.json()).error:"network");
+  if(response.status===422) {
+    const result=await response.json();
+    throw Object.assign(Error(result.error),{window:result.window});
+  }
+  if(!response.ok) throw Error("network");
   return response.json();
 }
-if(typeof document!=="undefined") start(document.getElementById("root"),()=>loadLocal(location.hash.slice(1)));
+if(typeof document!=="undefined") start(document.getElementById("root"),period=>loadLocal(location.hash.slice(1),period));
