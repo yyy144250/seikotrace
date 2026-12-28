@@ -21,6 +21,7 @@ const bytes = output.outputFiles[0].contents;
 if (process.argv.includes("--sync")) await writeFile(entry, bytes);
 if (!(await readFile(entry)).equals(bytes)) throw Error("Run npm run build:engine and review the shared engine");
 await mkdir("dist/web", {recursive:true});
+await copyFile("python/src/seikotrace/postgres.sql", "dist/postgres.sql");
 for (const name of await readdir(source)) {
   if (/^[a-z][a-z0-9-]*\.(js|css|html)$/.test(name)) await copyFile(source+"/"+name, "dist/web/"+name);
 }
