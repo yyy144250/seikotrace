@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.env*
+*.log
+*.tgz
+*.key
+*.pem
+*.db*
+.npmrc
+.DS_Store
+*.tsbuildinfo
+__pycache__/
+.venv/
