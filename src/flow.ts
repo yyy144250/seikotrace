@@ -19,6 +19,8 @@ export interface FlowEvent {
   stage: "prepared" | "sent";
   /** Present only when directly observed by a model callback. */
   modelId?: string;
+  httpStatus?: number;
+  requestIndex?: number;
   /** One entry per exact copy, including duplicates in the same request. */
   toolIds: string[];
   unknown: number;
@@ -44,6 +46,8 @@ export class ContextFlow {
   private repeated = new Set<string>();
   private value: Flow = {version: 1, sources: [], events: [], dropped: 0};
   private closed = false;
+  private inflight = 0;
+  private requests = 0;
 
   private hash(value: string) {
     return createHmac("sha256", this.key).update(value).digest("hex");
@@ -85,11 +89,22 @@ export class ContextFlow {
   }
 
   observe(stage: FlowEvent["stage"], items: readonly ToolContent[], unknown: number, modelId?: string) {
+    const complete = this.begin(stage, items, unknown, modelId);
+    complete?.();
+  }
+
+  // Match at dispatch, not when a later request completes. The completion
+  // callback retains only already matched sources, not user input.
+  begin(stage: FlowEvent["stage"], items: readonly ToolContent[], unknown: number, modelId?: string) {
     if (this.closed) return;
-    if (this.value.events.length >= 512 || !Array.isArray(items) || items.length > 256) return this.drop();
+    if (this.value.events.length + this.inflight >= 512 || !Array.isArray(items) || items.length > 256) {
+      this.drop();
+      return;
+    }
     const event: FlowEvent = {stage, toolIds: [], unknown};
     if (modelId) event.modelId = modelId;
-    const seen = new Set<string>();
+    if (stage === "sent") event.requestIndex = ++this.requests;
+    const matches: Source[] = [];
     for (const item of items) {
       const match = typeof item?.ref === "string" && item.ref.length <= 512 && this.byRef.get(this.hash(item.ref));
       // A summary, missing ID or foreign conversation is never attached by content alone.
@@ -97,17 +112,32 @@ export class ContextFlow {
         event.unknown++;
         continue;
       }
-      const source = match.source;
-      event.toolIds.push(source.toolId);
-      source[stage === "sent" ? "sentCopies" : "preparedCopies"]++;
-      source[stage === "sent" ? "sentBytes" : "preparedBytes"] += source.bytes;
-      if (!seen.has(source.toolId)) source[stage === "sent" ? "sentRequests" : "preparedRequests"]++;
-      seen.add(source.toolId);
+      matches.push(match.source);
     }
-    this.value.events.push(event);
+    this.inflight++;
+    let finished = false;
+    return (status?: number) => {
+      if (finished || this.closed) return;
+      finished = true;
+      this.inflight--;
+      if (stage === "sent") {
+        if (!status || !Number.isInteger(status) || status < 100 || status > 599) return this.drop();
+        event.httpStatus = status;
+      }
+      const seen = new Set<string>();
+      for (const source of matches) {
+        event.toolIds.push(source.toolId);
+        source[stage === "sent" ? "sentCopies" : "preparedCopies"]++;
+        source[stage === "sent" ? "sentBytes" : "preparedBytes"] += source.bytes;
+        if (!seen.has(source.toolId)) source[stage === "sent" ? "sentRequests" : "preparedRequests"]++;
+        seen.add(source.toolId);
+      }
+      this.value.events.push(event);
+    };
   }
 
   close() {
+    this.value.dropped += this.inflight;
     this.closed = true;
     this.key.fill(0);
     this.byRef.clear();

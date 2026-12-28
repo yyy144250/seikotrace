@@ -30,7 +30,7 @@ test("ambiguous refs, unrelated runs and modified results have no provenance",()
   const flow = new ContextFlow();
   flow.commit(flow.capture("tool1","lookup",message.ref,message.text));
   flow.commit(flow.capture("tool2","lookup",message.ref,message.text));
-  flow.observe("sent",[message],0);
+  flow.begin("sent",[message],0)(200);
   const report = flow.close();
   assert.equal(report.events[0].unknown,1);
   assert.equal(report.dropped,1);

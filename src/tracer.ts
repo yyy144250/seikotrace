@@ -4,6 +4,7 @@ import { summarize } from "./cohort.js";
 import { Recorder } from "./recorder.js";
 import { langchain, type LangChainOptions } from "./langchain.js";
 import type { Flow, ToolContent } from "./flow.js";
+import { observeFetch } from "./transport.js";
 import { failure, validKey } from "./wire.js";
 import type { Model, Run, Span, Status, Usage } from "./wire.js";
 
@@ -25,6 +26,7 @@ export interface RunHandle {
   readonly traceId: string;
   setStatus(value: Status): void;
   langchain(options: LangChainOptions): ReturnType<typeof langchain>;
+  fetch(base: typeof fetch): typeof fetch;
 }
 
 export interface ModelHandle {
@@ -69,6 +71,7 @@ export function createTracer({app, environment = "default", rates = [], onRunEnd
       traceId: recorder.run.traceId,
       setStatus: value => recorder.status(value),
       langchain: options => langchain(recorder, {provider: options.provider, model: options.model}),
+      fetch: base => observeFetch(base, recorder.flow),
     };
     let value: T;
     try {

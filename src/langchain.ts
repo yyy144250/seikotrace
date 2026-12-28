@@ -1,3 +1,4 @@
+import { plainText } from "./content.js";
 import { counters, failure, validKey, validName } from "./wire.js";
 import type { Model, Status, Usage } from "./wire.js";
 
@@ -126,24 +127,6 @@ function modelOf(options: LangChainOptions, metadata: unknown, extra: unknown): 
   const provider = typeof ls_model_name === "string" && validName(ls_model_name)
     && typeof ls_provider === "string" && validKey(ls_provider) ? ls_provider : options.provider;
   return {provider, model: model ?? options.model};
-}
-
-// Only plain text reaches the attribution sink. Ignore artifacts, metadata
-// and partial text in mixed media blocks, even if they contain a text field.
-function plainText(content: unknown): string | undefined {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return;
-  let text = "";
-  for (const block of content) {
-    if (typeof block === "string") {
-      text += block;
-      continue;
-    }
-    const item = fields(block);
-    if ((item.type !== undefined && item.type !== "text") || typeof item.text !== "string") return;
-    text += item.text;
-  }
-  return text;
 }
 
 function isTool(message: Record<string, unknown>) {
