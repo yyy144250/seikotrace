@@ -74,6 +74,51 @@ class Storage(unittest.TestCase):
             (300000, "run", 1, 0, 0, 0, 0, 0, 0),
         ])
 
+    def buckets(self, start, end, rates=(), step=300000):
+        return [r[0] for r in self.conn.execute("""
+            SELECT bucket FROM seikotrace.summary('a','chat','test','answer',%s,%s,%s,%s)
+            ORDER BY (bucket->>'from')::bigint
+        """, (start, end, step, Jsonb(rates)))]
+
+    def test_clipped_windows(self):
+        runs = [sample(i+1, t, "unknown") for i, t in enumerate(
+            [0, 100, 299999, 300000, 450000, 599999, 600000, 899999, 900000, 1800000])]
+        ingest(self.db, runs)
+        ingest(self.db, runs, "other")
+        other = sample(100)
+        other["run"]["name"] = "other"
+        ingest(self.db, [other])
+        for start, end in [(0, 1), (0, 300000), (1, 300000), (1, 299999), (1, 300001),
+                           (300000, 600000), (1, 900001), (900001, 1800000), (0, 2400000)]:
+            for step in (300000, 600000, 3600000):
+                expected = {}
+                for row in runs:
+                    t = row["run"]["startedAt"]
+                    if start <= t < end:
+                        key = max(start, t // step * step), min(end, (t // step + 1) * step)
+                        expected[key] = expected.get(key, 0) + 1
+                actual = self.buckets(start, end, step=step)
+                self.assertEqual([(b["from"], b["until"], b["runs"], b["unknown"]) for b in actual],
+                                 [(a, b, n, n) for (a, b), n in expected.items()])
+                self.assertTrue(all(b["costUsd"] is None and b["modelCalls"] == 0 for b in actual))
+
+    def test_price_coverage_matches_run_metrics(self):
+        from seikotrace.cost import summarize
+        spans = [dict(kind="model", provider="p", model="m", status="ok", name="call",
+                      id=f"{i:016x}", startMs=0, durationMs=1) for i in range(1, 5)]
+        spans[0]["usage"] = dict(input=13, output=2, cached=5)
+        spans[1]["usage"] = dict(input=4, output=1)
+        spans[2]["usage"] = dict(input=0, output=0)
+        rows = [sample(1, 299999, "ok", spans), sample(2, 300000, "error", spans)]
+        ingest(self.db, rows)
+        for rates in ([], [dict(provider="p", model="m", input=0, cached=0, output=0)],
+                      [dict(provider="p", model="m", input=1.250001, cached=1, output=4)]):
+            direct = summarize([r["run"] for r in rows], rates)
+            for start in (0, 1):
+                result, = self.buckets(start, 600000, rates, 3600000)
+                self.assertEqual(result, {k: direct[k] for k in result if k not in ("from", "until")}
+                                 | {"from": start, "until": 600000})
+
 
 if __name__ == "__main__":
     unittest.main()

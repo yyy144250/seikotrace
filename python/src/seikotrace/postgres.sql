@@ -124,3 +124,55 @@ $$;
 
 CREATE TRIGGER maintain_rollups AFTER INSERT ON seikotrace.runs
 REFERENCING NEW TABLE AS new_runs FOR EACH STATEMENT EXECUTE FUNCTION seikotrace.accumulate();
+
+-- SDK binds one scope and validates rates, a positive multiple of 5 minutes
+-- for p_step, and at most 1000 display buckets. A single statement snapshot
+-- includes whole slots plus raw data for at most two clipped 5-minute edges.
+CREATE FUNCTION seikotrace.summary(
+    p_tenant text, p_app text, p_env text, p_op text,
+    p_start bigint, p_end bigint, p_step bigint, rates jsonb
+) RETURNS TABLE(bucket jsonb) LANGUAGE sql STABLE AS $$
+WITH bounds AS (
+    SELECT (p_start + 299999) / 300000 * 300000 AS lo, p_end / 300000 * 300000 AS hi
+), edges AS (
+    SELECT started_ms, record FROM seikotrace.runs, bounds
+    WHERE tenant=p_tenant AND app=p_app AND environment=p_env AND operation=p_op
+        AND started_ms >= p_start AND started_ms < least(lo,p_end)
+    UNION ALL
+    SELECT started_ms, record FROM seikotrace.runs, bounds
+    WHERE tenant=p_tenant AND app=p_app AND environment=p_env AND operation=p_op
+        AND started_ms >= greatest(hi,lo) AND started_ms < p_end
+), counts AS (
+    SELECT slot, provider, model, kind, n, ok, errors, canceled, dropped,
+           input_tokens, output_tokens, cached, reports
+    FROM seikotrace.rollups, bounds
+    WHERE tenant=p_tenant AND app=p_app AND environment=p_env AND operation=p_op
+        AND slot >= lo AND slot < hi
+    UNION ALL
+    SELECT started_ms, f.provider, f.model, f.kind, 1,
+           (outcome='ok')::int, (outcome='error')::int, (outcome='canceled')::int,
+           dropped, input_tokens, output_tokens, cached, reported::int
+    FROM edges CROSS JOIN LATERAL seikotrace.facts(record) f
+), priced AS (
+    SELECT c.*, slot / p_step * p_step AS stamp,
+           CASE WHEN c.kind='known' OR (c.kind='unsplit' AND r.input=r.cached)
+                THEN ((c.input_tokens-c.cached)*r.input + c.cached*r.cached + c.output_tokens*r.output)
+                     * 0.000001 END AS usd
+    FROM counts c LEFT JOIN jsonb_to_recordset(rates)
+        AS r(provider text, model text, input numeric, cached numeric, output numeric)
+        USING (provider, model)
+)
+SELECT jsonb_build_object(
+    'from', greatest(stamp,p_start), 'until', least(stamp+p_step,p_end),
+    'runs', sum(n) FILTER (WHERE kind='run'),
+    'ok', sum(ok), 'error', sum(errors), 'canceled', sum(canceled),
+    'unknown', sum(n) FILTER (WHERE kind='run') - sum(ok) - sum(errors) - sum(canceled),
+    'modelCalls', coalesce(sum(n) FILTER (WHERE kind<>'run'),0),
+    'metered', coalesce(sum(n) FILTER (WHERE kind IN ('known','unsplit')),0),
+    'input', sum(input_tokens), 'output', sum(output_tokens),
+    'cached', sum(cached), 'cacheReports', sum(reports),
+    'dropped', sum(dropped), 'priced', coalesce(sum(n) FILTER (WHERE usd IS NOT NULL),0),
+    'costUsd', sum(usd)
+)
+FROM priced GROUP BY stamp
+$$;
