@@ -167,13 +167,7 @@ class Run:
             if row and row["kind"] == "model":
                 self._flow.observe("prepared", self._flow.match(items, unknown), modelId=span_id)
 
-    def local_hit(self):
-        with self._lock:
-            if not self._closed:
-                flow = self._flow.value
-                flow["localHits"] = flow.get("localHits", 0) + 1
-
-    def end(self, span_id, status, usage=None):
+    def end(self, span_id, status, usage=None, *, local_hit=False):
         with self._lock:
             if self._closed or span_id is None:
                 return
@@ -184,6 +178,10 @@ class Run:
                        durationMs=min(self._elapsed(), _LIMIT_MS) - row["startMs"])
             if row["kind"] == "tool":
                 self._flow.finish_tool(row)
+            if local_hit and row["kind"] == "model" and row["status"] == "ok":
+                flow = self._flow.value
+                flow["localHits"] = flow.get("localHits", 0) + 1
+                usage = dict(input=0, output=0)
             if row["kind"] == "model" and usage is not None:
                 cleaned = clean_usage(usage)
                 if cleaned is not None:

@@ -10,6 +10,7 @@ from uuid import uuid4
 from seikotrace import create_tracer
 
 if find_spec("langchain_core"):
+    from langchain_core.caches import InMemoryCache
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.outputs import Generation, LLMResult
@@ -25,6 +26,30 @@ def choice(n, **extra):
 class LangChainTests(unittest.TestCase):
     def setUp(self):
         self.tracer = create_tracer(app="demo")
+
+    def test_cached_generation_cannot_be_priced_twice(self):
+        model = FakeMessagesListChatModel(cache=InMemoryCache(), responses=[AIMessage(
+            content="ok", usage_metadata=dict(input_tokens=10, output_tokens=2, total_tokens=12))])
+        with self.tracer.run("diag") as run:
+            cb = run.langchain(provider="demo", model="mini")
+            for _ in range(2):
+                model.invoke("identical", config={"callbacks": [cb]})
+        first, second = run.record["run"]["spans"]
+        self.assertEqual(first["usage"]["input"], 10)
+        self.assertNotIn("usage", second)
+        self.assertEqual(run.record["run"]["dropped"], 1)
+        self.assertNotIn("localHits", run.record["flow"])
+
+    def test_plain_tool_return_needs_no_external_id(self):
+        @tool
+        def locate() -> str:
+            """Test standalone tool output."""
+            return "城市"
+        with self.tracer.run("diag") as run:
+            locate.invoke({}, config={"callbacks": [run.langchain(provider="demo", model="mini")]})
+        self.assertEqual(run.record["run"]["spans"][0]["outputBytes"], 6)
+        self.assertEqual(run.record["flow"]["dropped"], 0)
+        self.assertFalse(run.record["flow"]["sources"])
 
     def test_real_runnable_and_tool(self):
         @tool

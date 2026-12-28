@@ -116,6 +116,18 @@ def _sum_split(previous, value, count):
     return previous + (value or 0)
 
 
+def _possible_replay(response):
+    # Some chat caches replay the original token counts with a zero cost
+    # marker, but a free provider can also report zero. Neither proves a hit.
+    for choices in _get(response, "generations") or []:
+        for choice in choices or []:
+            metadata = _get(_get(choice, "message"), "usage_metadata")
+            cost = _get(metadata, "total_cost")
+            if type(cost) in (int, float) and cost == 0:
+                return True
+    return False
+
+
 def _report(response):
     output = _get(response, "llm_output")
     # LLMResult.flatten() clears token_usage after the first callback but
@@ -281,12 +293,14 @@ class LangChainHandler(BaseCallbackHandler):
             return
         usage = None
         if kwargs.get("cached") is True:
-            self._run.local_hit()
-            usage = {"input": 0, "output": 0}
+            return self._run.end(span, "ok", local_hit=True)
         elif report := _report(response):
-            if report.conflict:
+            if (report.input or report.output) and _possible_replay(response):
                 self._run.drop()
-            usage = clean_usage(vars(report))
+            else:
+                if report.conflict:
+                    self._run.drop()
+                usage = clean_usage(vars(report))
         self._run.end(span, "ok", usage)
 
     @_guard

@@ -19,3 +19,4 @@ examples/langchain-service/comparison.json
 python/build/
 *.whl
 *.pyc
+examples/python/*/results.json

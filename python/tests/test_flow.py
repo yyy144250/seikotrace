@@ -4,6 +4,15 @@ from seikotrace import create_tracer
 
 
 class FlowTests(unittest.TestCase):
+    def test_invalid_replacement_does_not_keep_stale_match(self):
+        with create_tracer(app="demo").run("test") as run:
+            with run.tool("lookup") as tool:
+                tool.output("same", "original")
+                tool.output("same", "x" * 2097153)
+        self.assertFalse(run.record["flow"]["sources"])
+        self.assertNotIn("outputBytes", run.record["run"]["spans"][0])
+        self.assertEqual(run.record["flow"]["dropped"], 1)
+
     def test_exact_copies_and_private_fields(self):
         config = {"lookup": ["text"]}
         tracer = create_tracer(app="demo", tool_fields=config)

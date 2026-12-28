@@ -71,10 +71,16 @@ class Flow:
             self._inputs.add(key)
 
     def capture(self, row, ref, text):
+        self._pending.pop(row["id"], None)
+        row.pop("outputBytes", None)
         key, data = _encode(ref, 512), _encode(text)
-        if not key or not ref.strip() or data is None:
+        if data is None:
             return self.drop()
         row["outputBytes"] = len(data)
+        if ref is None:
+            return
+        if not key or not ref.strip():
+            return self.drop()
         source = dict(toolId=row["id"], name=row["name"], bytes=len(data),
                       preparedCopies=0, preparedRequests=0, preparedBytes=0,
                       sentCopies=0, sentRequests=0, sentBytes=0)
