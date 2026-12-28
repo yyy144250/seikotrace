@@ -3,11 +3,12 @@ import {overview} from "./overview.js";
 import {runs} from "./runs.js";
 import {detail} from "./detail.js";
 import {contextPage} from "./context.js";
+import {cost} from "./cost.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
 const pages = {
   overview:["运行概览",overview], runs:["运行记录",runs],
-  context:["上下文",contextPage],
+  context:["上下文",contextPage], cost:["费用分析",cost],
 };
 const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:""});
 const errors = {
@@ -25,7 +26,7 @@ const logo = html`<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"
   <circle fill="#a2f6d7" cx="24" cy="10" r="2"/></svg>SeikoTrace</div>`;
 
 export function start(root, read) {
-  const state={page:"overview",scope:null,days:0,series:"tokens",...defaults()};
+  const state={page:"overview",scope:null,days:0,series:"tokens",dimension:"models",...defaults()};
   let db, updated, error="", busy=false;
   function content() {
     if(!db) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
@@ -119,6 +120,7 @@ export function start(root, read) {
     else if (days) {state.days=Number(days);state.index=0;}
     else if (index) state.index=Number(index);
     else if (series) state.series=series;
+    else if (el.dataset.dimension) state.dimension=el.dataset.dimension;
     else return;
     draw();
   });

@@ -103,3 +103,26 @@ test("tool evidence separates repetition, loose samples and unobserved bytes",as
   assert.match(missing.root.textContent,/待补证据/);
   assert.match(missing.root.querySelectorAll(".stat")[1].textContent,/—/);
 });
+
+const rates=[{provider:"demo",model:"mini",input:2,cached:1,output:4}];
+test("ledger attributes every model call once and distinguishes unknowns from zero",async()=>{
+  const {root,click}=await mount(()=>({...data(),rates}));
+  click("[data-page=cost]");
+  assert.match(root.textContent,/\$0\.000488/);
+  assert.match(root.querySelector(".ledger").textContent,/mini/);
+  click("[data-dimension=stages]");
+  assert.match(root.querySelector(".ledger").textContent,/check/);
+  assert.equal(root.querySelectorAll(".ledger:first-child tbody tr")[0].children[1].textContent,"2 / 2");
+  const other=structuredClone(fixture);
+  delete other.run.spans[2].usage.cached;
+  const partial=await mount(()=>({...data([other]),rates}));
+  partial.click("[data-page=cost]");
+  assert.match(partial.root.textContent,/1 次缺少缓存拆分/);
+  assert.match(partial.root.textContent,/每次成功成本—/);
+  const zero=await mount(()=>({...data(),rates:[{...rates[0],input:0,cached:0,output:0}]}));
+  zero.click("[data-page=cost]");
+  assert.match(zero.root.textContent,/每次成功成本\$0.00/);
+  const none=await mount();
+  none.click("[data-page=cost]");
+  assert.match(none.root.textContent,/--rates rates.json/);
+});

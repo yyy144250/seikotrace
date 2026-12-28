@@ -167,3 +167,8 @@ tr:last-child td { border:0; }
 .facts b { display:block; color:var(--ink); font-size:15px; margin-top:4px; }
 h2.mono { font-size:16px; font-weight:650; }
 .pick { max-width:100%; }
+
+.ledger :is(th,td):not(:first-child) { white-space:nowrap; text-align:right; }
+.ledger .track { margin-left:auto; width:95px; }
+.ledger+.caption { margin-top:12px; }
+summary { cursor:pointer; color:var(--brand); font-size:13px; font-weight:550; padding-top:14px; }
