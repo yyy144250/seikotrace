@@ -2,10 +2,14 @@ import {snapshot, report, windowed} from "./model.js";
 import {overview} from "./overview.js";
 import {runs} from "./runs.js";
 import {detail} from "./detail.js";
+import {contextPage} from "./context.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
-const pages = {overview:["运行概览",overview],runs:["运行记录",runs]};
-const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null});
+const pages = {
+  overview:["运行概览",overview], runs:["运行记录",runs],
+  context:["上下文",contextPage],
+};
+const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:""});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -69,6 +73,7 @@ export function start(root, read) {
   root.addEventListener("change",e=>{
     const {id,value}=e.target;
     if (id==="scope") Object.assign(state,defaults(),{scope:value});
+    else if(id==="tool") state.tool=value;
     else if(id==="status" || id==="order") {state[id]=value;state.index=0;}
     else return;
     draw();

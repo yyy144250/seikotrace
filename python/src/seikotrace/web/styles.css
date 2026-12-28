@@ -157,3 +157,13 @@ tr:last-child td { border:0; }
   .turn { grid-template-columns:auto 1fr; gap:8px; }
   .turn>div:last-child { grid-column:2; text-align:left; }
 }
+
+.sample { width:100%; text-align:left; justify-content:flex-start; padding:13px 3px; border-bottom:1px solid var(--line); font-size:13px; }
+.sample:last-child { border-bottom:none; }
+.sample:hover { background:var(--soft); }
+.sample b { margin-left:auto; }
+.sample .icon { color:var(--muted); }
+.facts { display:flex; flex-wrap:wrap; gap:16px 36px; color:var(--muted); font-size:12px; margin:18px 0; }
+.facts b { display:block; color:var(--ink); font-size:15px; margin-top:4px; }
+h2.mono { font-size:16px; font-weight:650; }
+.pick { max-width:100%; }

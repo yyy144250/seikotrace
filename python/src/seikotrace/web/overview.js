@@ -39,7 +39,7 @@ function chart(records,key) {
 function hotspots(ctx) {
   const tools = ctx.tools.filter(t=>t.reviewBytes>0).slice(0,3);
   return html`<section class="panel hot">
-    <div class="between"><h2>重复携带</h2>${icon("context")}</div>
+    <div class="between"><h2>重复携带</h2><button class="link" data-page="context">查看工具 ${icon("next")}</button></div>
     <div class="caption">可复核的重复内容 · ${ctx.completeRuns}/${ctx.runs} 次出站完整</div>
     ${tools.length ? html`<div class="ranking">${tools.map(t=>html`<div>
       <div class="between"><b class="mono">${t.name}</b><b>${bytes(t.reviewBytes)}</b></div>

@@ -85,3 +85,21 @@ test("drill down into the real event sequence and return to the same row",async(
   assert.equal(dom.window.document.activeElement.dataset.run,fixture.run.traceId);
   assert.equal(root.querySelector("h1").textContent,"运行记录");
 });
+
+test("tool evidence separates repetition, loose samples and unobserved bytes",async()=>{
+  const gap=structuredClone(fixture);
+  delete gap.flow.transport;
+  const {root,click}=await mount();
+  click(".hot .link");
+  assert.match(root.textContent,/跨请求携带18 B/);
+  assert.match(root.textContent,/同次重复18 B/);
+  assert.match(root.querySelector("tbody").textContent,/rows27 B\s*18 B/);
+  click(".sample");
+  assert.equal(root.querySelectorAll(".turn").length,2);
+  click("#back");
+  assert.equal(root.querySelector("#tool").value,"lookup");
+  const missing=await mount(()=>data([gap]));
+  missing.click("[data-page=context]");
+  assert.match(missing.root.textContent,/待补证据/);
+  assert.match(missing.root.querySelectorAll(".stat")[1].textContent,/—/);
+});
