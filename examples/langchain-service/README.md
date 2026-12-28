@@ -27,6 +27,27 @@ curl -i http://127.0.0.1:PORT/diagnose \
 
 `POST /diagnose` 只接收 `mode` 和 `scenario`，请求体上限 1024 字节。成功返回 200。证据不足时返回 422，运行状态标记为 `error`，已发生的调用照常计费。业务结果放在 `outcome`，SDK 报告放在 `report`，本机模型独立记录的每轮计数放在 `received`。报告不包含提示词、工具参数、原文、外部工具调用 ID 或诊断正文。
 
+## 多次运行对照
+
+安装依赖后，在这个示例目录执行以下命令。默认只输出到终端，保存时请选择一个尚不存在的目录。
+
+```sh
+npm run context
+npm run --silent context -- --json --save artifacts
+./node_modules/.bin/seikotrace context artifacts/baseline.jsonl
+./node_modules/.bin/seikotrace context artifacts/optimized.jsonl --json
+```
+
+`traffic.ts` 按每组最多三条并发发出请求。直接依赖、间接依赖、来源缺失各重复三轮。每轮都运行原始、按需补查两种策略，另用间接依赖运行一次过度裁剪。每次运行有独立的业务断言和模拟接收记录。固定样例的多轮重复用于检查采集一致性，不能据此预测生产分布。
+
+| 策略 | 业务成功 | 模型请求 | 匹配的工具字节 | 重复字节 |
+| --- | --- | --- | --- | --- |
+| 原始 | 6/9 | 27 | 343,068 | 171,444 |
+| 按需补查 | 6/9 | 33 | 2,169 | 1,185 |
+| 过度裁剪，仅间接依赖 | 0/3 | 9 | 474 | 207 |
+
+报告的 `comparison` 对照前两组，`regression` 将最后一组与相同的三条间接依赖基线配对。补查后仍有 1,185 字节重复，其中 1,065 来自 read_bundle，120 来自 read_budget。检查这一项的业务价值后再决定是否继续缩减。
+
 ## 沿着一次请求查证
 
 1. 从 `src/server.ts` 进入 `src/diagnose.ts`。每次请求创建独立的模型监听端口和一次 `tracer.run`。用 `run.langchain(model)` 记录回调，用 `run.fetch(globalThis.fetch)` 观察模型 HTTP 请求，最后根据业务结果调用 `run.setStatus`，并在 `finally` 关闭模型端口。

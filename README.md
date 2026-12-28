@@ -27,7 +27,53 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-`verify` 先跑 SDK 测试，再用 `npm pack` 打出安装包，把示例复制到独立临时目录，安装包、检查类型并运行服务。对照命令启动回环端口，发出 7 次诊断请求后关闭。无需模型账号。要单独运行服务或导出 JSON，请看[示例说明](examples/langchain-service/README.md)。
+`verify` 先跑 SDK 测试，用 `npm pack` 打包，再把示例复制到独立临时目录，安装包、检查类型并运行服务。除了单次对照，脚本还会运行 21 次跨运行实验，退出后用安装包里的命令重新分析本地文件。无需模型账号。要单独运行服务或导出 JSON，请看[示例说明](examples/langchain-service/README.md)。
+
+## 从多次运行中找到优先优化项
+
+复用一个服务级 tracer，每次业务请求调用一次 `trace.run`。在同一应用、环境和操作范围内，按工具和显式采样字段汇总。每次运行各自核对原文，跨运行只合计数字。不会用永久指纹判断不同用户是否发了相同内容。
+
+```js
+import { createContextAnalyzer, contextRecord, createTracer, formatContext } from "seikotrace"
+
+const history = createContextAnalyzer({operation: "diagnose"})
+const trace = createTracer({
+  app: "bundle-agent",
+  toolFields: {read_bundle: ["modules"]},
+  onRunEnd(report) { history.add(contextRecord(report)) }
+})
+// 在每个业务请求中用下文的 trace.run 接入工具、模型回调和发送函数。
+const { lost } = await trace.flush()
+if (lost) console.warn("已有采集失败，请核对样本覆盖", lost)
+console.log(formatContext(history.summary()))
+```
+
+已有一批运行时可用 `analyzeContext(records, filter)`。筛选字段为 `app`、`environment`、`operation`、`from`、`until`，按运行开始时间筛选，毫秒时间戳范围左闭右开。跨应用、环境、操作的混合数据，重复运行编号和重复请求编号都会报错。结果包含 UTC 日汇总 `days`。超过 10 万次运行、100 万个模型请求编号、100 万个工具运行样本、4,096 个工具或 16,384 个工具字段组合时显式拒绝新增，长驻服务需按时间窗口切分。
+
+| 看什么 | 怎么解释 |
+| --- | --- |
+| 可核对样本 | 已观察到发送，模型步骤成功，发送与返回计数相符，无 HTTP 异常、截断或出站来源缺口。业务失败仍可拥有完整出站记录。 |
+| `sentBytes` | 所有可匹配出站内容。包含异常请求，等于首次、跨请求、同次重复三部分之和。框架准备的内容单列。 |
+| `reviewBytes` | 可核对样本中的跨请求携带与同次重复之和。优先排查量，不能当作可删除的字节或账单节省。 |
+| `reviewCompactBytes` | 已采样字段的紧凑 JSON 值大小乘以额外出现次数。可用于字段排序，和原文长度不一定相同。未采样不推算。 |
+| `profile` | 按该工具在可核对运行中的重复量统计，包含零值。中位数与 P95 采用最近秩。仅一次出现标为单次，多次中峰值超过总量一半标为集中，其余至少 3 次且覆盖一半以上标为反复出现。 |
+
+观察到的发送次数相符无法排除一个模型重试、另一个模型漏采且数量恰好抵消。只统计有来源证据的工具内容，不覆盖全部历史消息、系统提示或改写后的摘要。外部记录可通过 `parseContextRecord` 按事件重算六项来源计数，结构一致无法证明真实来源。
+
+### 重启后继续分析
+
+需要落盘时，在可信私有目录内显式创建一个 `createJournal(path)`，将 `journal.append` 传入 `onRunEnd`，或直接等待 `journal.append(report)`。两种方式选一种。只保存校验过的运行和工具流记录，不保存完整业务返回值、价格或建议。编号、静态标签和时间仍属于运行数据。结束前检查 `flush().lost`，缺失记录无法从文件自动恢复。
+
+```sh
+./node_modules/.bin/seikotrace context ./runs.jsonl --operation diagnose
+./node_modules/.bin/seikotrace context ./runs.jsonl --from 2026-01-01 --until 2026-02-01 --json
+```
+
+命令使用 UTC 日期，结束日不包含在内。文件不存在按空记录处理。适配器限 POSIX 本地文件，单进程单实例写入，文件权限 0600，拒绝末级软链接和多硬链接。队列上限 64 条且合计 8 MiB，文件默认 64 MiB，可用 `maxBytes` 调整，单行最多 4 MiB。读取按开始时文件大小逐行校验，损坏报错，尾行缺少换行时拒绝继续追加。没有自动轮换、文件锁或断电持久化保证。可由应用自行管理分文件或接入自己的存储。
+
+调用 `compareContext(before, after, rates)` 比较两组 `{caseId, record}`。只在配对完整、出站证据充足、无业务回退，且重复量、总携带量、总费用与每次成功成本均下降时返回 `observed`。单独的 `business` 字段保留计量结果。案例编号由业务分配，不能用请求时间猜测。完整接入见 [context.ts](examples/langchain-service/src/context.ts)。
+
+`npm run benchmark` 会生成 1 万次独立模拟运行，预热后测量五轮内存 JSON 解析、校验、聚合与生成报告的耗时。结果排除了文件读取、网络、模型和生成样本的耗时。
 
 ## 接入现有服务
 

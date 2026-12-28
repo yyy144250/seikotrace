@@ -25,7 +25,8 @@
     "build": "tsc",
     "test": "npm run build && node --test test/*.test.mjs",
     "verify": "npm test && sh scripts/verify-service.sh",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "benchmark": "npm run build && node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "@types/node": "22.15.30",
