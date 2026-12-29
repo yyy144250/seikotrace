@@ -93,6 +93,8 @@ def main(argv=None):
         cmd.add_argument("--json", action="store_true")
     verification = commands.add_parser("verify", help="verify paired cases from private journals",
                                        allow_abbrev=False, exit_on_error=False)
+    check = commands.add_parser("check", help="check private case pairs against a cost policy",
+                                allow_abbrev=False, exit_on_error=False)
     ui = commands.add_parser("ui", help="serve the local workbench on 127.0.0.1",
                              allow_abbrev=False, exit_on_error=False)
     ui.add_argument("files", nargs="*", metavar="FILE", type=Path, help="default: ./seikotrace.jsonl")
@@ -100,9 +102,11 @@ def main(argv=None):
     ui.add_argument("--port", action="append", default=[], help="listen port (default: automatic)")
     ui.add_argument("--demo", action="count", default=0, help="label the supplied measurements as demo data")
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "verify":
+    if argv and argv[0] in ("verify", "check"):
         from .verify_cli import verify
 
+        if argv[0] == "check":
+            return verify(check, argv[1:], check=True)
         return verify(verification, argv[1:])
     if argv and argv[0] == "ui":
         from .ui import serve
@@ -141,4 +145,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

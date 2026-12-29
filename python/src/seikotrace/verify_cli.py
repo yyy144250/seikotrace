@@ -1,24 +1,22 @@
-"""Resolve a private case manifest against local v1 journals for the verify command."""
+"""Resolve a private case manifest against local v1 journals for verify and check."""
 
 import argparse
 import json
 import os
-import re
 import stat
 from contextlib import closing
 from decimal import ROUND_HALF_UP, localcontext
 from pathlib import Path
 
-from .contract import valid_key
+from ._configuration import _case_label
 from .cost import _rates
 from .journal import Journal, _access, _unique_keys
+from .locations import locate_code
+from .regression import check_regression
 from .verification import verify_optimization
 
 
-_IDENTIFIER = re.compile(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
-
-
-def _private_json(path):
+def _private_json(path, expected):
     if os.name != "posix" or not getattr(os, "O_NOFOLLOW", 0):
         raise ValueError()
     with _access(path, False) as stream:
@@ -30,7 +28,11 @@ def _private_json(path):
         raw = stream.read(size)
         if len(raw) != size:
             raise ValueError()
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
+    # The SDK also accepts JSON text. A file must contain the object itself.
+    if type(value) is not expected:
+        raise ValueError()
+    return value
 
 
 def _records(paths):
@@ -67,7 +69,7 @@ def _pairs(records, manifest, candidate):
                 or row.keys() - {"caseId", "baseline", "optimized", "clipped"}):
             raise ValueError()
         label = row["caseId"]
-        if not valid_key(label) or _IDENTIFIER.search(label) or label in labels:
+        if not _case_label(label) or label in labels:
             raise ValueError()
         labels.add(label)
         matched = {}
@@ -90,7 +92,7 @@ def _pairs(records, manifest, candidate):
     return before, after
 
 
-def _format(result):
+def _summary(result):
     def money(value):
         if value is None:
             return "未知"
@@ -100,6 +102,13 @@ def _format(result):
             amount = ctx.create_decimal_from_float(value).normalize()
             return "$" + (format(amount, "f") if -6 <= amount.adjusted() < 21 else str(amount).lower())
 
+    a, b = result["before"], result["after"]
+    return [f'业务成功 {a["ok"]}/{a["runs"]} → {b["ok"]}/{b["runs"]}',
+            f'总费用 {money(a["costUsd"])} → {money(b["costUsd"])}',
+            f'每次成功成本 {money(a["perSuccessUsd"])} → {money(b["perSuccessUsd"])}']
+
+
+def _format(result):
     title = {
         "observed": "本批案例达到验证目标",
         "regression": "出现业务回退",
@@ -108,10 +117,7 @@ def _format(result):
     }[result["verdict"]]
     a, b = result["before"], result["after"]
     context = result["goal"] == "context"
-    lines = [title + (" · 上下文与费用" if context else " · 费用"),
-             f'业务成功 {a["ok"]}/{a["runs"]} → {b["ok"]}/{b["runs"]}',
-             f'总费用 {money(a["costUsd"])} → {money(b["costUsd"])}',
-             f'每次成功成本 {money(a["perSuccessUsd"])} → {money(b["perSuccessUsd"])}']
+    lines = [title + (" · 上下文与费用" if context else " · 费用"), *_summary(result)]
     if context:
         for name, key in (("重复字节", "reviewBytes"), ("发送字节", "sentBytes")):
             left, right = ("未知" if side[key] is None else side[key] for side in (a, b))
@@ -121,15 +127,37 @@ def _format(result):
     return "\n".join(lines)
 
 
-def verify(parser, argv):
+def _format_check(result):
+    title = {"pass": "成本检查通过", "fail": "发现回退", "inconclusive": "证据不足"}
+    labels = {"business": "业务回退", "total_cost": "总费用超限", "success_cost": "每次成功成本超限",
+              "input": "输入超限", "review": "重复字节超限", "case_cost": "案例费用超限"}
+    lines = [title[result["status"]], *_summary(result["verification"])]
+    if result["blockers"]:
+        lines.append("需核对 " + " / ".join(result["blockers"]))
+    for item in result["violations"]:
+        lines.append(labels[item["rule"]] + (" " + item["caseId"] if "caseId" in item else ""))
+    if "code" in result:
+        code = result["code"]
+        lines.append(f'代码版本 {code["revision"]}，匹配 {len(code["locations"])} 项，未定位 {len(code["missing"])} 项')
+        for row in code["locations"][:5]:
+            name = row["name"] + ("." + row["field"] if "field" in row else "")
+            lines.append(f'{row["kind"]} {name}  {row["file"]}:{row["line"]}  {row["symbol"]}')
+    return "\n".join(lines)
+
+
+def verify(parser, argv, *, check=False):
     parser.add_argument("files", nargs="+", type=Path, metavar="FILE")
     parser.add_argument("--cases", required=True, type=Path, metavar="FILE")
     parser.add_argument("--rates", required=True, type=Path, metavar="FILE")
-    parser.add_argument("--goal", choices=("cost", "context"), default="cost")
+    if check:
+        parser.add_argument("--policy", required=True, type=Path, metavar="FILE")
+        parser.add_argument("--code", type=Path, metavar="FILE")
+    else:
+        parser.add_argument("--goal", choices=("cost", "context"), default="cost")
     parser.add_argument("--candidate", choices=("optimized", "clipped"), default="optimized")
     parser.add_argument("--json", action="store_true")
     flags = [arg for arg in argv if arg.startswith("-")]
-    allowed = {"--cases", "--rates", "--goal", "--candidate", "--json"}
+    allowed = {"--cases", "--rates", "--candidate", "--json"} | ({"--policy", "--code"} if check else {"--goal"})
     if (not all(argv) or len(set(flags)) != len(flags)
             or (list(argv) not in (["--help"], ["-h"]) and set(flags) - allowed)):
         parser.error("Invalid verification arguments")
@@ -140,15 +168,24 @@ def verify(parser, argv):
     if len(args.files) > 16:
         parser.error("Expected at most 16 journals")
     try:
-        manifest = _private_json(args.cases)
-        if type(manifest) is not list or not 1 <= len(manifest) <= 500:
+        manifest = _private_json(args.cases, list)
+        if not 1 <= len(manifest) <= 500:
             raise ValueError()
-        rates = _private_json(args.rates)
+        rates = _private_json(args.rates, list)
         _rates(rates)
         if any(r.keys() != {"provider", "model", "input", "cached", "output"} for r in rates):
             raise ValueError()
         before, after = _pairs(_records(args.files), manifest, args.candidate)
-        result = verify_optimization(before, after, rates, args.goal)
+        if check:
+            result = check_regression(before, after, rates, _private_json(args.policy, dict))
+            if args.code is not None:
+                result["code"] = locate_code([row["record"] for row in after], _private_json(args.code, dict))
+        else:
+            result = verify_optimization(before, after, rates, args.goal)
     except (ValueError, OSError, RecursionError):
-        parser.error("Check private file permissions, complete journals, case references and rates")
-    print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else _format(result))
+        parser.error("Check private file permissions, complete journals, case references and rates"
+                     + (", policy and code map" if check else ""))
+    render = _format_check if check else _format
+    print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render(result))
+    if check:
+        return {"pass": 0, "fail": 1, "inconclusive": 3}[result["status"]]
