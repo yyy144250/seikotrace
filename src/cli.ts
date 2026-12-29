@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { verify, verifyUsage } from "./verify-cli.js";
+import { verify, verifyUsage, check, checkUsage } from "./verify-cli.js";
 import { createJournal } from "./journal.js";
 import { createContextAnalyzer, type ContextFilter } from "./aggregate.js";
 import { formatContext } from "./format-context.js";
 
 const uiUsage = "seikotrace ui [FILE ...] [--rates FILE] [--port PORT] [--demo]";
-const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]\n" + uiUsage + "\n" + verifyUsage;
+const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]\n" + uiUsage + "\n" + verifyUsage + "\n" + checkUsage;
 
 async function ui(args:string[]) {
   if (args.length === 1 && args[0] === "--help") return console.log(uiUsage);
@@ -48,6 +48,15 @@ function date(value:string) {
 }
 
 async function main(args:string[]) {
+  if (args[0] === "check") {
+    try { process.exitCode=await check(args.slice(1)); }
+    catch {
+      console.error("成本检查输入无效，请核对私有文件权限、日志、案例、价格、策略和代码清单。");
+      console.error(checkUsage);
+      process.exitCode=2;
+    }
+    return;
+  }
   if (args[0] === "verify") return verify(args.slice(1));
   if (args[0] === "ui") return ui(args.slice(1));
   if (args.length === 1 && args[0] === "--help") {
