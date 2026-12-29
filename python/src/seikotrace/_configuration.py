@@ -1,8 +1,9 @@
 """Strict JSON input shared by local sidecar manifests."""
 
 import json
+import re
 
-from .contract import _check, _record
+from .contract import _check, _record, valid_key
 from .journal import _unique_keys
 
 
@@ -13,3 +14,10 @@ def _version_one(value, required, optional=""):
     data = _record(value, "version " + required, optional)
     _check(type(data["version"]) is int and data["version"] == 1)
     return data
+
+
+_IDENTIFIER = re.compile(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
+
+
+def _case_label(value):
+    return valid_key(value) and not _IDENTIFIER.search(value)

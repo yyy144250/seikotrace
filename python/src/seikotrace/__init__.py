@@ -7,12 +7,13 @@ from .diagnosis import diagnose_cost
 from .exporter import BatchExporter, RetryableExportError
 from .journal import Journal, JournalError
 from .locations import locate_code
+from .regression import check_regression
 from .runtime import create_tracer
 from .spend import analyze_spend
 from .verification import verify_optimization
 
 __all__ = [
-    "BatchExporter", "RetryableExportError",
-    "Journal", "JournalError", "analyze_context", "analyze_spend", "compare_context", "create_tracer",
+    "BatchExporter", "RetryableExportError", "Journal", "JournalError",
+    "analyze_context", "analyze_spend", "check_regression", "compare_context", "create_tracer",
     "diagnose_cost", "locate_code", "parse_context_record", "parse_run", "summarize", "verify_optimization",
 ]

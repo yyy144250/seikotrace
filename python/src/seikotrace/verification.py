@@ -46,6 +46,11 @@ def _delta(a, b, key):
 
 def verify_optimization(before, after, rates=(), goal="cost"):
     """Check one to 500 independently assigned business cases, after minus before."""
+    return _verify(before, after, rates, goal)[0]
+
+
+def _verify(before, after, rates, goal):
+    """Retain exact costs for policy decisions, outside the public verification report."""
     if goal not in ("cost", "context"):
         raise ValueError("Invalid optimization goal")
     table = _rates(rates)
@@ -58,7 +63,7 @@ def verify_optimization(before, after, rates=(), goal="cost"):
     if a["scope"] != b["scope"]:
         raise ValueError("Expected one application, environment and operation")
     changed = _mix(a["metrics"]) != _mix(b["metrics"])
-    cases = []
+    cases, amounts = [], {}
     calls_a = calls_b = True
     for key in sorted(left):
         old, new = left[key], right[key]
@@ -70,14 +75,17 @@ def verify_optimization(before, after, rates=(), goal="cost"):
         first, second = _summary(x, ac), _summary(y, bc)
         cost = None
         if first["costUsd"] is not None and second["costUsd"] is not None:
-            cost = (_amount(y["metrics"], table) - _amount(x["metrics"], table)) / 10**12
+            old_cost, new_cost = _amount(x["metrics"], table), _amount(y["metrics"], table)
+            amounts[key] = (old_cost, new_cost)
+            cost = (new_cost - old_cost) / 10**12
         cases.append(dict(caseId=key, before=old["run"]["status"], after=new["run"]["status"],
                           inputDelta=_delta(first, second, "input"), costDeltaUsd=cost))
 
     first, second = _summary(a, calls_a), _summary(b, calls_b)
-    delta = unit = None
+    delta = unit = totals = None
     if first["costUsd"] is not None and second["costUsd"] is not None:
         old_amount, new_amount = _amount(a["metrics"], table), _amount(b["metrics"], table)
+        totals = (old_amount, new_amount)
         delta = (new_amount - old_amount) / 10**12
         if first["perSuccessUsd"] is not None and second["perSuccessUsd"] is not None:
             n, m = first["ok"], second["ok"]
@@ -98,7 +106,8 @@ def verify_optimization(before, after, rates=(), goal="cost"):
         verdict = "observed"
     else:
         verdict = "not_observed"
-    return dict(goal=goal, verdict=verdict, before=first, after=second, cases=cases, blockers=blockers,
-                deltaUsd=delta, perSuccessDeltaUsd=unit, reviewDeltaBytes=review, sentDeltaBytes=sent,
-                change=delta / first["costUsd"] if delta is not None and first["costUsd"] else None,
-                tools=_tool_changes(a, b) if review is not None else [])
+    report = dict(goal=goal, verdict=verdict, before=first, after=second, cases=cases, blockers=blockers,
+                  deltaUsd=delta, perSuccessDeltaUsd=unit, reviewDeltaBytes=review, sentDeltaBytes=sent,
+                  change=delta / first["costUsd"] if delta is not None and first["costUsd"] else None,
+                  tools=_tool_changes(a, b) if review is not None else [])
+    return report, totals, amounts
