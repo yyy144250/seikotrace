@@ -42,22 +42,26 @@ function buildReport(scenario: DiagnosisRequest["scenario"]) {
   return report;
 }
 
+function selectModules(mode: DiagnosisRequest["mode"], rows: Dependency[]) {
+  if (mode === "baseline") return rows;
+  const { name, growthBytes, path } = largest(rows);
+  // Preserve direct evidence. For a longer path retain a way to look it up.
+  const evidence = path?.length === 2 ? { path } : { lookup: mode === "optimized" };
+  return [{ name, growthBytes, ...evidence }];
+}
+
 export function bundleTools({ mode, scenario }: DiagnosisRequest) {
   const rows = buildReport(scenario);
   const schema = z.object({ build: z.literal("fixture-private-build") });
-  const readBundle = tool(() => {
-    if (mode === "baseline") return JSON.stringify({ modules: rows });
-    const { name, growthBytes, path } = largest(rows);
-    // Preserve direct evidence. For a longer path retain a way to look it up.
-    const evidence = path?.length === 2 ? { path } : { lookup: mode === "optimized" };
-    return JSON.stringify({ modules: [{ name, growthBytes, ...evidence }] });
+  const readBundle = tool(() => { // @seikotrace tool:read_bundle
+    return JSON.stringify({ modules: selectModules(mode, rows) }); // @seikotrace field:read_bundle.modules
   }, { name: "read_bundle", description: "Read dependency growth in bytes.", schema });
 
-  const readBudget = tool(() => JSON.stringify({ limitBytes: 50000 }), {
+  const readBudget = tool(() => JSON.stringify({ limitBytes: 50000 }), { // @seikotrace tool:read_budget
     name: "read_budget", description: "Read the allowed growth per dependency.", schema,
   });
 
-  const readImporters = tool(({ dependency }) => {
+  const readImporters = tool(({ dependency }) => { // @seikotrace tool:read_importers
     const row = rows.find(row => row.name === dependency);
     return JSON.stringify({ path: row?.path ?? null });
   }, {

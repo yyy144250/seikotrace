@@ -43,7 +43,7 @@ class LocalChatModel extends BaseChatModel {
   // The local simulator already knows the three tool schemas. LangChain executes them.
   bindTools() { return this; }
 
-  async _generate(messages: BaseMessage[]): Promise<ChatResult> {
+  async _generate(messages: BaseMessage[]): Promise<ChatResult> { // @seikotrace step:model_request
     const response = await this.send(this.url, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: model.model, messages: messages.map(chatMessage) }),

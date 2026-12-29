@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextRecord, createJournal, diagnoseCost, verifyOptimization, type ContextCase } from "seikotrace";
+import { buildCodeMap } from "./code-map.ts";
 import { rates } from "./diagnose.ts";
 import { startService } from "./server.ts";
 import { sample } from "./traffic.ts";
@@ -48,14 +49,17 @@ assert.ok(regression.deltaUsd!==null && regression.deltaUsd<0);
 
 const payload = JSON.stringify({version:1,metering:"simulated",rates,diagnosis,verification,regression},null,2);
 if (directory) {
+  const records = [...optimized,...baseline,clipped].map(c=>c.record);
+  const codeMap = buildCodeMap(records, process.env.SEIKOTRACE_REVISION);
   const journal = createJournal(join(directory,"runs.jsonl"));
-  for (const {record} of [...optimized,...baseline,clipped]) await journal.appendRecord(record);
+  for (const record of records) await journal.appendRecord(record);
   const traceIds = new Map(optimized.map(c=>[c.caseId,c.record.run.traceId]));
   const cases = baseline.map(({caseId,record})=>({
     caseId,baseline:record.run.traceId,optimized:traceIds.get(caseId),
     clipped:caseId===clipped.caseId ? clipped.record.run.traceId : undefined,
   }));
   const save = (file:string, data:string)=>writeFile(join(directory,file),data+"\n",{flag:"wx",mode:0o600});
+  await save("code.json",JSON.stringify(codeMap,null,2));
   await save("cases.json",JSON.stringify(cases,null,2));
   await save("rates.json",JSON.stringify(rates,null,2));
   await save("report.json",payload);

@@ -66,6 +66,23 @@ npm run optimization -- --save artifacts/optimization
 
 `cases.json` 为每个 `caseId` 分别列出 `baseline`、`optimized` 和可选的 `clipped` 运行 ID。可以按同一行的 ID 在界面中手选前后运行。请将这份映射留在本机。日志 `runs.jsonl` 仅包含本次 21 条采集记录，不写入业务案例编号。
 
+### 从费用线索找到源码
+
+加上 `--save` 后，`src/code-map.ts` 读取当前示例的 `src/bundle.ts` 和 `src/agent.ts`，按行内 `// @seikotrace` 标记生成 `code.json`。缺失或重复的标记会使构建失败。文件只记录应用、环境、操作名、这批 21 个运行 ID、版本与定位信息，不保存源码。默认版本是 `workspace`。若运行的是干净检出的提交，可给优化命令设置 `SEIKOTRACE_REVISION` 为该提交的完整小写 SHA。修改源码后请重新生成。
+
+在示例目录运行以下命令，查看 SDK 在日志里匹配到的工具、字段和步骤。路径相对于示例目录。先找 `read_bundle.modules` 的输出行，再看同文件的 `selectModules` 如何选择清单。模型请求可追到 `LocalChatModel._generate`。没有映射的框架步骤会列在 `missing`。
+
+```sh
+node --input-type=module <<'NODE'
+import { readFileSync } from "node:fs";
+import { createJournal, locateCode } from "seikotrace";
+const dir = "artifacts/optimization/";
+const records = [];
+for await (const record of createJournal(dir + "runs.jsonl").read()) records.push(record);
+console.log(locateCode(records, readFileSync(dir + "code.json", "utf8")));
+NODE
+```
+
 ### 用命令行重算
 
 ```sh

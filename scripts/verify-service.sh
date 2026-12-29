@@ -52,15 +52,17 @@ NODE
 
 # Independent optimization replay. Keep these runs separate from the original 21.
 demo="$work/analysis/optimization"
-run_local optimization -- --json --save "$demo" > "$work/optimization.json"
+revision=${SEIKOTRACE_REVISION:-workspace}
+env -i PATH="$PATH" HOME="$work/home" SEIKOTRACE_REVISION="$revision" \
+  npm run --silent optimization -- --json --save "$demo" > "$work/optimization.json"
 for candidate in optimized clipped; do
   env -i PATH="$PATH" HOME="$work/home" node_modules/.bin/seikotrace verify "$demo/runs.jsonl" \
     --cases "$demo/cases.json" --rates "$demo/rates.json" --candidate "$candidate" --goal context --json > "$work/$candidate.json"
 done
-env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" <<'NODE'
+env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" "$revision" <<'NODE'
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {createJournal,diagnoseCost,verifyOptimization} from "seikotrace"
+import {createJournal,diagnoseCost,locateCode,verifyOptimization} from "seikotrace"
 const root = process.argv[2]
 const path = root+"/analysis/optimization/"
 const raw = readFileSync(path+"report.json","utf8")
@@ -81,6 +83,18 @@ for await (const record of createJournal(path+"runs.jsonl").read()) {
   rows.set(record.run.traceId,record)
 }
 assert.equal(rows.size,21)
+const code = JSON.parse(readFileSync(path+"code.json","utf8"))
+assert.deepEqual(code.traceIds,[...rows.keys()])
+const {revision,locations} = locateCode([...rows.values()],code)
+assert.equal(revision,process.argv[3])
+assert.deepEqual(locations.map(l=>[l.kind,l.name,l.field,l.runs]),[
+  ["field","read_bundle","modules",21],
+  ["step","model_request",undefined,21],
+  ["tool","read_budget",undefined,21],
+  ["tool","read_bundle",undefined,21],
+  ["tool","read_importers",undefined,5],
+])
+console.log("source checks passed · 5 locations matched across 21 runs")
 const group = mode => cases.filter(c=>c[mode]).map(c=>{
   const record = rows.get(c[mode])
   assert(rows.delete(c[mode]))
