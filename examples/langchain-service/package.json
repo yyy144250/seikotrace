@@ -8,6 +8,7 @@
     "start": "node --experimental-strip-types src/main.ts",
     "compare": "node --experimental-strip-types src/compare.ts",
     "context": "node --experimental-strip-types src/context.ts",
+    "optimization": "node --experimental-strip-types src/optimization.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts test/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },

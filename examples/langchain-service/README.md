@@ -48,6 +48,24 @@ npm run --silent context -- --json --save artifacts
 
 报告的 `comparison` 对照前两组，`regression` 将最后一组与相同的三条间接依赖基线配对。补查后仍有 1,185 字节重复，其中 1,065 来自 read_bundle，120 来自 read_budget。检查这一项的业务价值后再决定是否继续缩减。
 
+## 费用上涨后如何验证改动
+
+在示例目录运行一次独立实验。保存时使用新目录。
+
+```sh
+mkdir -p artifacts
+npm run optimization -- --save artifacts/optimization
+./node_modules/.bin/seikotrace ui artifacts/optimization/runs.jsonl --rates artifacts/optimization/rates.json --demo
+```
+
+`src/optimization.ts` 先运行 10 次按需补查，再运行 10 次全量清单，最后运行一次过度裁剪。前两组都包括直接和间接依赖各五次。业务断言逐次核对依赖、引入路径和超出预算的字节数。打开 `artifacts/optimization/report.json` 可以从三个角度查看这批模拟数据。
+
+1. `diagnosis` 调用 `diagnoseCost` 模拟切回全量清单时的费用上涨。运行量没变，单次平均多花 0.021187 美元。普通输入费用上升，输出费用部分抵消了升幅。检查 `read_bundle.modules` 的跨轮重复。工具字节只能帮助定位，不能直接折算成美元。
+2. `verification` 按业务案例编号配对，调用 `verifyOptimization` 检查从全量清单改为按需补查的结果。两组都成功 10 次，总费用从 0.22696 降到 0.01509 美元，重复字节从 190,600 降到 1,195。结论限于这批固定样例。
+3. `regression` 单独对照 `transitive-1`。过度裁剪后费用虽然更低，业务却无法追溯间接依赖，返回 422。
+
+`cases.json` 为每个 `caseId` 分别列出 `baseline`、`optimized` 和可选的 `clipped` 运行 ID。可以按同一行的 ID 在界面中手选前后运行。请将这份映射留在本机。日志 `runs.jsonl` 仅包含本次 21 条采集记录，不写入业务案例编号。
+
 ## 沿着一次请求查证
 
 1. 从 `src/server.ts` 进入 `src/diagnose.ts`。每次请求创建独立的模型监听端口和一次 `tracer.run`。用 `run.langchain(model)` 记录回调，用 `run.fetch(globalThis.fetch)` 观察模型 HTTP 请求，最后根据业务结果调用 `run.setStatus`，并在 `finally` 关闭模型端口。

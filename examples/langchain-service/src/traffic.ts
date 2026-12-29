@@ -71,7 +71,7 @@ function verifyDelivery({ run, metrics, flow }: Report, received: Receipt[], loo
   }
 }
 
-async function sample(url: string, mode: Mode, scenario: Scenario, repeat: number): Promise<Sample> {
+export async function sample(url: string, mode: Mode, scenario: Scenario, repeat: number): Promise<Sample> {
   const response = await fetch(url, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ mode, scenario }), redirect: "error", signal: AbortSignal.timeout(15000),

@@ -50,7 +50,47 @@ assert.equal(result.comparison.verdict,"observed")
 console.log("context checks passed · 21 runs · packed CLI replay matched")
 NODE
 
-# Let the workbench check reuse this exact package and its 21 recordings.
+# Independent optimization replay. Keep these runs separate from the original 21.
+run_local optimization -- --json --save "$work/analysis/optimization" > "$work/optimization.json"
+env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" <<'NODE'
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {createJournal,diagnoseCost,verifyOptimization} from "seikotrace"
+const root = process.argv[2]
+const path = root+"/analysis/optimization/"
+const raw = readFileSync(path+"report.json","utf8")
+assert.equal(raw,readFileSync(root+"/optimization.json","utf8"))
+assert.doesNotMatch(raw,/fixture-|traceId|toolId|growthBytes|limitBytes/)
+const {metering,rates,diagnosis,verification,regression} = JSON.parse(raw)
+assert.equal(metering,"simulated")
+assert.deepEqual(rates,JSON.parse(readFileSync(path+"rates.json","utf8")))
+const cases = JSON.parse(readFileSync(path+"cases.json","utf8"))
+assert.equal(cases.length,10)
+assert.deepEqual(cases.filter(c=>c.clipped).map(c=>c.caseId),["transitive-1"])
+assert.doesNotMatch(readFileSync(path+"runs.jsonl","utf8"),/fixture-|growthBytes|limitBytes|caseId/)
+const rows = new Map()
+for await (const record of createJournal(path+"runs.jsonl").read()) {
+  assert(!rows.has(record.run.traceId))
+  rows.set(record.run.traceId,record)
+}
+assert.equal(rows.size,21)
+const group = mode => cases.filter(c=>c[mode]).map(c=>{
+  const record = rows.get(c[mode])
+  assert(rows.delete(c[mode]))
+  return {caseId:c.caseId,record}
+})
+const baseline = group("baseline"), optimized = group("optimized"), clipped = group("clipped")
+assert.deepEqual([baseline.length,optimized.length,clipped.length,rows.size],[10,10,1,0])
+assert.deepEqual(diagnosis,diagnoseCost(optimized.map(c=>c.record),baseline.map(c=>c.record),rates))
+assert.deepEqual(verification,verifyOptimization(baseline,optimized,rates,"context"))
+assert.deepEqual(regression,verifyOptimization(baseline.filter(c=>c.caseId===clipped[0].caseId),clipped,rates,"context"))
+assert.deepEqual([verification.before.ok,verification.after.ok,regression.after.ok],[10,10,0])
+assert.deepEqual([diagnosis.volumeUsd,diagnosis.unitUsd],[0,0.21187])
+assert.equal(diagnosis.tools[0].field.reviewCompactBytes,190480)
+console.log("optimization checks passed · 10 pairs and 1 regression · packed SDK replay matched")
+NODE
+
+# Let the workbench check reuse this package and both experiments.
 if [ -n "${SEIKOTRACE_WORKBENCH_OUT:-}" ]; then
   cp "$work"/seikotrace-*.tgz "$SEIKOTRACE_WORKBENCH_OUT/"
   cp -R "$work/analysis" "$SEIKOTRACE_WORKBENCH_OUT/service"
