@@ -10,6 +10,8 @@
 
 多个服务进程可用 [PostgreSQL 数据源](docs/postgres.md) 写入团队自己的库。工作台先显示服务端汇总的运行趋势，点击某段时间再查看具体调用。数据库驱动按需安装，原有内存和文件模式保持独立。
 
+高并发服务可启用[有界批量采集与自动成本洞察](docs/collection.md)。比较相邻等长时段，区分业务量变化和每次运行费用变化，从异常时段进入模型与步骤明细。Python 和 TypeScript 也能直接获取结构化分析结果。Apple 芯片 Mac 在安装 Node.js 22、uv、Python 3.12 和项目依赖后，运行 `sh scripts/demo-postgres.sh --apple-silicon --insights` 可查看模拟案例。换成 `--load` 可核对并发写入、故障恢复与工作台数据。
+
 已经有 v1 日志时，任选一个已安装的入口即可查看两种 SDK 的记录。
 
 ```sh
@@ -169,7 +171,7 @@ const { report } = await trace.run("diagnose", async run => {
 console.log(formatReport(report))
 ```
 
-`run` 抛错时保留原异常。要收集包括失败在内的所有运行，设置 `createTracer({ app, onRunEnd })`。回调收到报告副本，异步处理，不含业务返回值。进程退出前调用 `await trace.flush()` 等待已排队回调。返回的 `lost` 记录累计回调失败或超过 64 个待处理回调的次数。SDK 不自动上传或持久化。
+`run` 抛错时保留原异常。要收集包括失败在内的所有运行，设置 `createTracer({ app, onRunEnd })`。回调收到报告副本，异步处理，不含业务返回值。进程退出前调用 `await trace.flush()` 等待已排队回调。返回的 `lost` 记录累计回调失败或超过 64 个待处理回调的次数。直接使用 `exporter.onRunEnd` 时改由专用队列控制容量，另需检查 `exporter.stats()` 并在退出时等待 `exporter.close()`。SDK 不自动上传或持久化。
 
 ## 用业务结果验证优化
 

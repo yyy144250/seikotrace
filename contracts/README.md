@@ -25,3 +25,7 @@ context-v1.json is a synthetic fixture. Each entry in invalid-v1.json replaces
 one path with an invalid value. Both test suites read these files directly.
 Unknown keys and versions fail closed. Introduce incompatible fields with a
 new protocol version and test both readers before switching writers.
+
+The spend-v1.json fixture checks the two SDKs against the same sparse UTC
+summary and query window. It pins the derived result at exact call-intensity
+and cache-share thresholds. These derived fields never enter a v1 run.
