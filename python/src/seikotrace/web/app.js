@@ -1,3 +1,4 @@
+import {pairCases} from "./engine.js";
 import {detailRange, snapshot, report, windowed, windows} from "./model.js";
 import {bucketSnapshot, rollup, smallerRanges, loadDiagnosis} from "./rollup.js";
 import {trends, narrow} from "./trends.js";
@@ -204,7 +205,33 @@ export function start(root, read) {
       if (field?.type==="search") field.setSelectionRange(active.selectionStart,active.selectionEnd);
     }
   }
+  async function importPairs(control) {
+    const file=control.files?.[0];
+    if (!file) return;
+    const hint=root.querySelector("#manifest-hint");
+    control.disabled=true;
+    hint.textContent="正在本机核对配对清单…";
+    try {
+      if (!file.size || file.size>1048576) throw Error("size");
+      const raw=await file.arrayBuffer();
+      // A navigation, refresh or manual pick invalidates an in-flight import.
+      if (!root.contains(control)) return;
+      const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw);
+      const {before,after}=pairCases(selectedRows(Date.now()),text);
+      state.pairs=before.map(({caseId,record},i)=>({
+        label:caseId,before:record.run.traceId,after:after[i].record.run.traceId
+      }));
+      state.confirmed=false;
+      draw();
+      root.querySelector("#verify")?.focus();
+    } catch {
+      control.disabled=false;
+      control.value="";
+      hint.textContent="导入失败。请检查清单格式、重复编号及运行范围，最多 500 对、1 MiB。";
+    }
+  }
   root.addEventListener("change",e=>{
+    if (e.target.id==="case-file") return importPairs(e.target);
     const {id,value}=e.target;
     if (id==="scope") Object.assign(state,defaults(),{scope:value});
     else if(id==="tool") state.tool=value;
@@ -307,6 +334,10 @@ export function start(root, read) {
       if (el.id==="add-pair") state.pairs.push({before:state.before,after:state.after});
       Object.assign(state,selection());
       focus="#before";
+    }
+    else if (el.id==="clear-pairs") {
+      Object.assign(state,selection(),{pairs:[]});
+      focus="#case-file";
     }
     else if (removePair!==undefined) {
       state.pairs.splice(Number(removePair),1);

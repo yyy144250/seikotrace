@@ -178,3 +178,35 @@ test("an unfinished pair cannot silently enter or be omitted from the verificati
   click("#verify");
   assert.ok(get("[data-verdict=observed]"));
 });
+
+test("import an explicit local manifest, confirm separately and discard stale reads",async t=>{
+  const {get,click,records,root}=await mount(t);
+  const data=JSON.stringify([{caseId:"indirect",baseline:records[0].run.traceId,optimized:records[1].run.traceId},
+    {caseId:"direct",baseline:records[2].run.traceId,optimized:records[3].run.traceId}]);
+  const send=(arrayBuffer,size=data.length)=>{
+    const el=get("#case-file");
+    Object.defineProperty(el,"files",{value:[{arrayBuffer,size}],configurable:true});
+    el.dispatchEvent(new root.ownerDocument.defaultView.Event("change",{bubbles:true}));
+  };
+  const load=async()=>new TextEncoder().encode(data);
+  send(load,1048577);
+  assert.match(get("#manifest-hint").textContent,/导入失败/);
+  send(async()=>new TextEncoder().encode(data.replace("indirect","direct")));
+  await new Promise(setImmediate);
+  assert.equal(get(".case-row"),null);
+  assert.match(get("#manifest-hint").textContent,/导入失败/);
+  send(load);
+  click("[data-mode=single]");
+  await new Promise(setImmediate);
+  click("[data-mode=multiple]");
+  assert.equal(get(".case-row"),null);
+  send(load);
+  await new Promise(setImmediate);
+  assert.equal(get(".case-row b").textContent,"indirect");
+  assert.equal(get("#verification"),null);
+  click("#verify");
+  assert.equal(get("#verification").dataset.verdict,"observed");
+  click("#clear-pairs");
+  assert.equal(get(".case-row"),null);
+  assert.ok(get("#case-file"));
+});

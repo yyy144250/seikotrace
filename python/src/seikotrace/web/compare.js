@@ -90,7 +90,7 @@ function pairedCases(state,byId,used,rates) {
   // A rolling time filter can expire an older trace while the user inspects a case.
   const stale=used.size!==pairs.length*2 || [...used].some(id=>!byId.has(id));
   const draft=state.before || state.after;
-  const ready=!stale && !draft && pairs.length>=2;
+  const ready=!stale && !draft && (pairs.length>=2 || !!pairs[0]?.label);
   // The selected baseline ID labels both sides of this explicit pair, independent
   // of the order in which the engine returns cases.
   const side=key=>pairs.map(p=>({caseId:p.before,record:byId.get(p[key])}));
@@ -110,27 +110,29 @@ function pairedCases(state,byId,used,rates) {
   }
   return html`<section class="panel">
     <div class="between">
-      <h2>已确认 ${pairs.length} 对案例</h2>
+      <div class="actions"><h2>${pairs.some(p=>p.label)?"配对清单 · ":"已确认 "}${pairs.length} 对案例</h2>
+        ${pairs.length?html`<button class="link" id="clear-pairs">清空配对</button>`:""}</div>
       <div class="segment" aria-label="验证目标">
         ${[["cost","降低费用"],["context","精简上下文"]].map(([key,title])=>html`<button data-goal="${key}" aria-pressed="${goal===key}">${title}</button>`)}
       </div>
     </div>
     <p class="caption">检查业务是否退化、总费用和每次成功成本是否下降。${goal==="context"?"同时检查工具重复量和发送量是否下降。":""}</p>
+    ${pairs.some(p=>p.label)?html`<p class="caption">请核对清单，确认相同输入和验收条件后再验证。</p>`:""}
     ${stale?html`<p class="notice">存在重复或已超出范围的运行，请移除对应案例并重新配对。</p>`:""}
     <div class="actions verify-actions">
       <button class="primary" id="verify" ${ready&&!v?"":"disabled"}>${v?"已验证":"验证"} ${pairs.length} 对案例</button>
-      ${draft?html`<small>请先加入或清空当前选择。</small>`:pairs.length<2?html`<small>至少确认两对案例，每条运行只能使用一次。</small>`:""}
+      ${draft?html`<small>请先加入或清空当前选择。</small>`:!ready && pairs.length<2?html`<small>至少确认两对案例，每条运行只能使用一次。</small>`:""}
     </div>
   </section>
   ${overflow?html`<p class="notice" id="verification" tabindex="-1">统计范围过大，请移除部分案例后重试。</p>`:""}
   ${v?verification(v):""}
   ${pairs.length?html`<section class="panel">
     <h2>${v?"逐对核查":"配对清单"}</h2>
-    ${pairs.map(({before,after},i)=>{
+    ${pairs.map(({before,after,label},i)=>{
       const c=cases.get(before);
       const regressed=c?.before==="ok" && (c.after==="error" || c.after==="canceled");
       return html`<div class="case-row">
-        <b>案例 ${i+1}</b>${link("调整前",before)}${link("调整后",after)}
+        <b>${label || "案例 "+(i+1)}</b>${link("调整前",before)}${link("调整后",after)}
         ${c?html`<div class="case-result">
           <div>${badge(c.before)} ${icon("next")} ${badge(c.after)} ${regressed?html`<b>业务退化</b>`:""}</div>
           <small>费用 ${delta(c.costDeltaUsd,usd)} · 输入 ${delta(c.inputDelta,number)} Token</small>
@@ -171,6 +173,10 @@ export function compare({records},state,rates) {
     </div>
     <p class="caption">请核对输入和验收条件。日志不保存正文，无法自动确认两个输入是否相同。</p>
     ${multiple?html`<p class="caption">逐对选择并确认。刷新数据或切换范围将清空配对。</p>`:""}
+    ${multiple && !state.pairs.length && !before && !after?html`<div class="manifest">
+      <label class="btn">从清单配对<input type="file" accept=".json" id="case-file"></label>
+      <small id="manifest-hint" role="status">可选 · 选择本机 cases.json，按 baseline 和 optimized 配对。只在本页读取。</small>
+    </div>`:""}
     <div class="pair">${pick("before","调整前",before)}${pick("after","调整后",after)}</div>
     <div class="actions">
       ${multiple?html`<button id="add-pair" class="primary" ${valid && !full?"":"disabled"}>确认同一案例并加入</button>

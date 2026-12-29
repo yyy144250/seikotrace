@@ -12,6 +12,7 @@ const output = await build({
     'export {contextTimeline} from "./src/timeline.ts";',
     'export {compareContext} from "./src/context-comparison.ts";',
     'export {diagnoseCost} from "./src/diagnosis.ts";',
+    'export {pairCases} from "./src/case-manifest.ts";',
     'export {verifyOptimization} from "./src/verification.ts";',
     'export {parseContextRecord} from "./src/context-record.ts";',
     'export {analyzeSpend} from "./src/spend.ts";',
