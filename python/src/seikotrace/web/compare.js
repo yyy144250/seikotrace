@@ -96,7 +96,7 @@ function verification(v,point) {
 }
 
 function pairedCases(state,byId,used,rates) {
-  const {pairs,goal}=state;
+  const {pairs,goal,pendingChecks}=state;
   // A rolling time filter can expire an older trace while the user inspects a case.
   const stale=used.size!==pairs.length*2 || [...used].some(id=>!byId.has(id));
   const draft=state.before || state.after;
@@ -131,7 +131,12 @@ function pairedCases(state,byId,used,rates) {
       </div>
     </div>
     <p class="caption">检查业务是否退化、总费用和每次成功成本是否下降。${goal==="context"?"同时检查工具重复量和发送量是否下降。":""}</p>
-    ${!v && imported?html`<p class="caption">请核对清单，确认相同输入和验收条件后再验证。</p>`:""}
+    ${!v && imported?html`<p class="caption">请核对清单，确认相同输入和验收条件后再验证。</p>
+      ${pendingChecks?html`<div id="pending-checks" class="manifest" role="status">
+        <span>已选 · 案例清单${pendingChecks.policy?" · CI 策略":""}${pendingChecks.code?" · 代码清单":""}</span>
+        ${pendingChecks.policy || pendingChecks.code?html`<button class="link" id="cancel-checks">只保留配对</button>
+          <small>点击验证后才会核对附加文件。编辑配对将取消附加文件。</small>`:""}
+      </div>`:""}`:""}
     ${stale?html`<p class="notice">存在重复或已超出范围的运行，请移除对应案例并重新配对。</p>`:""}
     ${v?"":html`<div class="actions verify-actions">
       <button class="primary" id="verify" ${ready&&!v?"":"disabled"}>${v?"已验证":"验证"} ${pairs.length} 对案例</button>
@@ -188,8 +193,8 @@ export function compare({records},state,rates) {
     ${multiple?html`<p class="caption">手选案例以 case-1、case-2 等编号。刷新数据或切换范围将清空配对。</p>`:""}
     ${multiple && !state.pairs.length && !before && !after?html`<div class="manifest">
       <label>清单候选 <select id="candidate">${options([["optimized","optimized"],["clipped","clipped"]],state.candidate)}</select></label>
-      <label class="btn">从清单配对<input type="file" accept=".json" id="case-file"></label>
-      <small id="manifest-hint" role="status">本机读取 cases.json，按 baseline 和 ${state.candidate} 配对。须载入清单引用的全部运行。${state.candidate==="clipped"?"只验证含 clipped 的案例。":""}</small>
+      <label class="btn">从清单配对<input type="file" multiple accept=".json" id="case-file" aria-describedby="manifest-hint"></label>
+      <small id="manifest-hint" role="status">在本机选择一份案例清单，可同时选择 policy.json 和 code.json，每份不超过 1 MiB。按 baseline 和 ${state.candidate} 配对。须载入清单引用的全部运行。${state.candidate==="clipped"?"只验证含 clipped 的案例。":""}</small>
     </div>`:""}
     <div class="pair">${pick("before","调整前",before)}${pick("after","调整后",after)}</div>
     <div class="actions">

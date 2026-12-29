@@ -130,10 +130,13 @@ async function verifyReplay() {
 }
 
 // Exercise the actual local File input handlers, including re-importing a different policy.
-async function upload(host,id,name) {
+async function upload(host,id,...names) {
   const el=host.querySelector("#"+id);
-  const bytes=new TextEncoder().encode(read(name+".json"));
-  Object.defineProperty(el,"files",{configurable:true,value:[{size:bytes.length,arrayBuffer:async()=>bytes.buffer}]});
+  const files=names.map(name=>{
+    const bytes=new TextEncoder().encode(read(name+".json"));
+    return {size:bytes.length,arrayBuffer:async()=>bytes.buffer};
+  });
+  Object.defineProperty(el,"files",{configurable:true,value:files});
   el.dispatchEvent(new window.Event("change",{bubbles:true}));
   await new Promise(setImmediate);
 }
@@ -153,10 +156,17 @@ async function verifyGates() {
       field.value="clipped";
       field.dispatchEvent(new window.Event("change",{bubbles:true}));
     }
-    await upload(host,"case-file",pairs);
-    host.querySelector("#verify").click();
-    await upload(host,"code-file","code");
-    await upload(host,"policy-file",policy);
+    if (name==="overrun") {
+      await upload(host,"case-file",policy,pairs,"code");
+      assert.equal(host.querySelector("#gate"),null);
+      assert.match(host.querySelector("#pending-checks").textContent,/CI 策略.*代码清单/);
+      host.querySelector("#verify").click();
+    } else {
+      await upload(host,"case-file",pairs);
+      host.querySelector("#verify").click();
+      await upload(host,"code-file","code");
+      await upload(host,"policy-file",policy);
+    }
     const gate=host.querySelector("#gate");
     const report=JSON.parse(read("check-"+name+".json"));
     assert.equal(gate.dataset.gate,report.status);

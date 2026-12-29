@@ -13,7 +13,7 @@ case "$mode" in
     rates=$dir/rates.json
     if [ "$mode" = check ]; then
       echo '完整的 21 条本机模拟数据。前后对比 → 多个案例 → 从清单配对。' >&2
-      echo '从 artifacts/optimization 选择 reverse.json，验证后导入 policy.json 和 code.json。' >&2
+      echo '在 artifacts/optimization 同时选择 reverse.json、policy.json 和 code.json，再验证 10 对案例。' >&2
     else
       echo '本机演示 · 费用分析 → 分段归因，只看前后各十次配对运行。另一次过度裁剪的失败对照见同目录 report.html。' >&2
       echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/pairs.json。' >&2

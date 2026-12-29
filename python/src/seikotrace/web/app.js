@@ -90,6 +90,8 @@ export function start(root, read) {
   }
   function draw() {
     if (!state.confirmed) state.checks=undefined;
+    // A pending policy/map belongs only to the original, unedited pairing.
+    if (!state.pairs.length || !state.multiple || state.before || state.after || state.page!=="compare") state.pendingChecks=undefined;
     let view;
     try { view=content(); } catch { error="format"; view=""; }
     const nav=summary?(interval?{trends:trendPage,...pages}:{}):pages;
@@ -206,8 +208,8 @@ export function start(root, read) {
       if (field?.type==="search") field.setSelectionRange(active.selectionStart,active.selectionEnd);
     }
   }
+  const validSize=file=>file.size>0 && file.size<=1048576;
   function readManifest(file) {
-    if (!file.size || file.size>1048576) throw Error("size");
     return file.arrayBuffer().then(raw=>new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw));
   }
   async function importLocal(control,target,key,result) {
@@ -224,36 +226,62 @@ export function start(root, read) {
     for (const input of root.querySelectorAll("#code-file,#policy-file")) input.disabled=true;
     root.querySelector("#"+key+"-hint").textContent="正在本机核对…";
     let text="";
-    try { text=await readManifest(file); }
+    try { if (validSize(file)) text=await readManifest(file); }
     catch { /* Empty text shows a generic import error. */ }
     if (!root.contains(control)) return;
     target[key]=text;
     draw();
     (root.querySelector(result) || root.querySelector("#"+control.id))?.focus();
   }
+  function documentKind(text) {
+    if (text.trimStart().startsWith("[")) return "cases";
+    // Inspect only the shape. The strict engines always receive the original text,
+    // including duplicate keys, escapes and full decimal precision.
+    const row=JSON.parse(text);
+    if (!row || typeof row!=="object") return;
+    const policy=Object.hasOwn(row,"minPairs") && Object.hasOwn(row,"maxCostBps");
+    const code=Object.hasOwn(row,"traceIds") && Object.hasOwn(row,"entries");
+    if (policy!==code) return policy?"policy":"code";
+  }
   async function importPairs(control) {
-    const file=control.files?.[0];
-    if (!file) return;
+    const files=Array.from(control.files || []);
+    if (!files.length || control.disabled) return;
     const hint=root.querySelector("#manifest-hint");
     control.disabled=true;
     hint.textContent="正在本机核对配对清单…";
-    try {
-      const text=await readManifest(file);
-      // A navigation, refresh or manual pick invalidates an in-flight import.
+    function reject(message) {
       if (!root.contains(control)) return;
-      const {before,after}=pairCases(selectedRows(Date.now()),text,state.candidate);
+      control.disabled=false;
+      control.value="";
+      hint.textContent="导入失败。"+message;
+    }
+    if (files.length>3) return reject("最多选择 3 个文件。");
+    if (!files.every(validSize)) return reject("每个文件须非空且不超过 1 MiB。");
+    let message="请检查文件是否可读、是否为有效的 JSON。";
+    try {
+      const texts=await Promise.all(files.map(readManifest));
+      // A navigation, refresh or manual pick invalidates the entire selection.
+      if (!root.contains(control)) return;
+      const documents={};
+      for (const text of texts) {
+        const kind=documentKind(text);
+        if (!kind || Object.hasOwn(documents,kind))
+          return reject("文件类型重复或无法识别。案例清单、策略和代码清单各限一份。");
+        documents[kind]=text;
+      }
+      const {cases,...checks}=documents;
+      if (!cases) return reject("请选择一份案例清单，可附带策略和代码清单。");
+      message="请检查清单格式、重复编号及运行范围，最多 500 对。"+
+        (state.candidate==="clipped"?"需有 clipped 案例，并载入清单引用的全部运行。":"");
+      const {before,after}=pairCases(selectedRows(Date.now()),cases,state.candidate);
       state.pairs=before.map(({caseId,record},i)=>({
         caseId,before:record.run.traceId,after:after[i].record.run.traceId
       }));
+      state.pendingChecks=checks;
       state.confirmed=false;
       draw();
       root.querySelector("#verify")?.focus();
-    } catch {
-      control.disabled=false;
-      control.value="";
-      hint.textContent="导入失败。请检查清单格式、重复编号及运行范围，最多 500 对、1 MiB。"+
-        (state.candidate==="clipped"?"需有 clipped 案例，并载入清单引用的全部运行。":"");
-    }
+    } catch { reject(message); }
   }
   root.addEventListener("change",e=>{
     if (e.target.id==="code-file") return importLocal(e.target,state.page==="cost"?state.split:state.checks,"code","#locations");
@@ -378,7 +406,12 @@ export function start(root, read) {
       Object.assign(state,selection(),{pairs:[]});
       focus="#case-file";
     }
+    else if (el.id==="cancel-checks") {
+      state.pendingChecks=undefined;
+      focus="#verify";
+    }
     else if (removePair!==undefined) {
+      state.pendingChecks=undefined;
       state.pairs.splice(Number(removePair),1);
       state.confirmed=false;
       focus="#before";
@@ -391,8 +424,9 @@ export function start(root, read) {
     else if (el.id==="confirm" || el.id==="verify") {
       state.confirmed=true;
       if (el.id==="verify") {
-        state.checks={};
-        focus="#verification";
+        state.checks=state.pendingChecks || {};
+        state.pendingChecks=undefined;
+        focus=state.checks.policy?"#gate-jump":"#verification";
       }
     }
     else if (el.dataset.side && state.detail) {

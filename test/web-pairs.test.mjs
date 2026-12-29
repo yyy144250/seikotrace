@@ -365,3 +365,101 @@ test("lead with the largest tool change and group repeated rule hits while keepi
   click("[data-goal=context]");
   assert.equal(get("#gate-summary"),null);
 });
+
+function packet(records) {
+  const id=i=>records[i].run.traceId;
+  const cases=[{caseId:"west",baseline:id(0),optimized:id(1)},{caseId:"east",baseline:id(2),optimized:id(3)}];
+  const code={version:1,app:"demo",environment:"test",name:"诊断",revision:"workspace",traceIds:[id(1),id(3)],
+    entries:[{kind:"tool",name:"lookup",file:"src/query.ts",line:21,symbol:"read"}]};
+  return {cases,code};
+}
+
+function selectFiles(get,...documents) {
+  const field=get("#case-file");
+  assert.equal(field.multiple,true);
+  const files=documents.map(value=>{
+    if (value.arrayBuffer) return value;
+    const raw=new TextEncoder().encode(typeof value==="string"?value:JSON.stringify(value));
+    return {name:"unrelated.json",size:raw.length,arrayBuffer:async()=>raw};
+  });
+  Object.defineProperty(field,"files",{value:files,configurable:true});
+  field.dispatchEvent(new field.ownerDocument.defaultView.Event("change",{bubbles:true}));
+  return new Promise(setImmediate);
+}
+
+test("choose manifests by shape in any order, showing file types before explicit verification",async t=>{
+  const {get,click,records}=await mount(t);
+  const {cases,code}=packet(records);
+  for (const docs of [[policy,code,cases],[cases,policy],[code,cases],[cases]]) {
+    await selectFiles(get,...docs);
+    assert.ok(get("#pending-checks").textContent.includes("案例清单"));
+    assert.equal(get("#pending-checks").textContent.includes("CI 策略"),docs.includes(policy));
+    assert.equal(get("#pending-checks").textContent.includes("代码清单"),docs.includes(code));
+    assert.equal(get("#verification,#gate,#locations"),null);
+    assert.equal(get("#verify").ownerDocument.activeElement,get("#verify"));
+    click("#verify");
+    assert.ok(get("#verification"));
+    assert.equal(get("#pending-checks"),null);
+    assert.equal(!!get("#gate[data-gate=pass]"),docs.includes(policy));
+    assert.equal(!!get("#locations"),docs.includes(code));
+    click("#clear-pairs");
+  }
+});
+
+test("reject unexpected file combinations atomically and keep original numeric and duplicate-key tokens",async t=>{
+  const {get,click,records}=await mount(t);
+  const {cases,code}=packet(records);
+  const large={size:1048577,arrayBuffer:()=>assert.fail("oversized file was read")};
+  for (const [docs,reason] of [
+    [[cases,cases],/重复/],[[cases,code,code],/重复/],[[policy,cases,policy],/重复/],
+    [[cases,code,policy,{}],/3 个/],[[code,policy],/案例清单/],[[cases,large],/1 MiB/],
+    [[cases,{}],/无法识别/],[[cases,{...code,...policy}],/无法识别/],[[cases,"{"],/JSON/],
+    [[JSON.stringify(cases).replace('"caseId"', '"caseId":"west","caseId"'),code],/导入失败/]
+  ]) {
+    await selectFiles(get,...docs);
+    assert.match(get("#manifest-hint").textContent,reason);
+    assert.equal(get("#case-file").disabled,false);
+    assert.equal(get(".case-row,#pending-checks,#gate,#locations"),null);
+  }
+  for (const [p,c] of [
+    ['{"minPairs":1,'+JSON.stringify(policy).slice(1),JSON.stringify(code).replace('"line":21','"line":21.000000000000000001')],
+    [JSON.stringify(policy).replace('"minPairs":2','"minPairs":2.000000000000000001'),'{"version":1,'+JSON.stringify(code).slice(1)]
+  ]) {
+    await selectFiles(get,cases,p,c);
+    assert.ok(get("#pending-checks"));
+    click("#verify");
+    assert.ok(get("#verification"));
+    assert.equal(get("#gate,#locations"),null);
+    assert.match(get("#policy-hint").textContent,/导入失败/);
+    assert.match(get("#code-hint").textContent,/导入失败/);
+    click("#clear-pairs");
+  }
+});
+
+test("cancelling, changing pairs and refreshing discard pending attachments and late reads",async t=>{
+  const {get,click,records,app}=await mount(t);
+  const {cases,code}=packet(records);
+  const load=()=>selectFiles(get,code,policy,cases);
+  await load();
+  click("#cancel-checks");
+  click("#verify");
+  assert.equal(get("#gate,#locations"),null);
+  click("#clear-pairs");
+  await load();
+  click("[data-remove-pair='0']");
+  assert.equal(get("#pending-checks"),null);
+  click("#verify");
+  assert.equal(get("#gate,#locations"),null);
+  click("#clear-pairs");
+  await load();
+  click("#clear-pairs");
+  assert.equal(get("#pending-checks,.case-row"),null);
+  const pending=load();
+  click("[data-mode=single]");
+  await pending;
+  click("[data-mode=multiple]");
+  assert.equal(get("#pending-checks,.case-row"),null);
+  await load();
+  await app.refresh();
+  assert.equal(get("#pending-checks,.case-row"),null);
+});
