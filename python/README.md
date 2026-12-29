@@ -12,6 +12,8 @@ Python 服务端本地统计 Agent 的用量、费用与工具结果携带量。
 
 高并发应用可在每个 worker 启动后创建 `BatchExporter(store.append_many)`，用 `on_run_end=exporter.on_run_end` 接入。停机前先停止接收任务，等在途任务结束，再执行 `exporter.close(10_000)`，同时检查返回值、`tracer.lost` 和 `exporter.stats()`。内存队列有容量限制。可选本地归档供故障后手动回放。用 `analyze_spend` 可直接从同一份汇总分析费用变化。见仓库 docs/collection.md。
 
+用 `diagnose_cost` 定位费用变化，用 `verify_optimization` 或 `python -m seikotrace verify` 验证同一批业务案例。见[费用归因、案例清单和回归示例](../docs/optimization.md)。
+
 ## 先跑两套独立应用
 
 在仓库根目录、macOS 或 Linux 上执行以下命令。需安装 uv，首次构建和安装框架依赖时需要包索引或已填充的缓存。

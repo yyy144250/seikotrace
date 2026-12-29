@@ -29,6 +29,8 @@ npm run verify:workbench
 sh scripts/demo-workbench.sh
 ```
 
+想知道工具返回的内容有没有拖高费用，运行 `sh scripts/demo-workbench.sh optimization`。按[费用归因与优化验证](docs/optimization.md)查看十组配对运行，再检查一个省钱却答错的反例。
+
 ## 选择服务端语言
 
 | 服务 | 安装与验证 | 可以从这里入手 |

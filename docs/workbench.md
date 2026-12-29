@@ -28,6 +28,8 @@ sh scripts/demo-workbench.sh
 
 右上角可手动刷新或开启每 15 秒刷新。查看详情、对比、编辑输入、页面隐藏时自动刷新暂停。遇到不完整的尾行或查询失败，页面提示异常且保留上次成功结果。
 
+想直接核对改动效果，运行 `sh scripts/demo-workbench.sh optimization`，按[费用归因与优化验证](optimization.md)在「费用分析」定位重复字段，再到「前后对比」导入案例清单。
+
 ## 已有应用写文件
 
 默认只在内存分析。需要留存时为每个写进程选择独立的私有文件，目录由应用方创建和控制。以下接法假设已有框架回调和业务运行，完整例子在 [TypeScript](../examples/langchain-service) 与 [Python](../python/README.md)。
