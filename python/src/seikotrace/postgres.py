@@ -8,11 +8,13 @@ statement timeouts are configured by the application, never by the workbench.
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .contract import parse_context_record, valid_key, valid_name
 from .cost import _rates as validate_rates
+from .exporter import RetryableExportError
 from .summary import parse_summary, valid_summary_window, valid_window
 
 
@@ -35,6 +37,30 @@ _SUMMARY = """
 
 class PostgresError(ValueError):
     """Storage failure without SQL, credentials or record contents."""
+
+
+class RetryablePostgresError(PostgresError, RetryableExportError):
+    """An ingest can be retried with exactly the same validated batch."""
+
+
+_RETRYABLE_STATES = {
+    "08000", "08001", "08003", "08006", "08007",  # connection / unknown commit
+    "40001", "40P01", "53300", "55P03",          # contention / capacity
+    "57P01", "57P02", "57P03",                   # shutdown / startup
+}
+
+
+def _retryable(error: Exception) -> bool:
+    # Unknown driver errors, including generic OperationalError, fail closed.
+    try:
+        state = getattr(error, "sqlstate", None)
+        if state is not None:
+            return type(state) is str and state in _RETRYABLE_STATES
+        return (isinstance(error, (ConnectionResetError, ConnectionRefusedError,
+                                   BrokenPipeError, TimeoutError))
+                or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+    except Exception:
+        return False
 
 
 def _json(value):
@@ -90,7 +116,9 @@ class PostgresStore:
                 if type(inserted) is not int or not 0 <= inserted <= len(rows):
                     raise ValueError()
                 return inserted
-        except Exception:
+        except Exception as error:
+            if _retryable(error):
+                raise RetryablePostgresError("PostgreSQL ingest failed") from None
             raise PostgresError("PostgreSQL ingest failed") from None
 
     def read(self, *, start_ms: int, end_ms: int, limit: int) -> Iterator[dict]:

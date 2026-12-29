@@ -1,8 +1,9 @@
 import json
+import socket
 import unittest
 from unittest.mock import MagicMock, patch
 
-from seikotrace import create_tracer
+from seikotrace import BatchExporter, RetryableExportError, create_tracer
 from seikotrace.postgres import PostgresError, PostgresStore
 from test_analysis import RATES, record
 
@@ -66,6 +67,63 @@ class PostgresTests(unittest.TestCase):
         with tracer.run("inspect"):
             pass
         self.assertEqual(tracer.lost, 1)
+
+    def test_only_explicit_transient_ingest_errors_are_retryable(self):
+        def driver_error(state):
+            error = RuntimeError("PRIVATE")
+            error.sqlstate = state
+            return error
+
+        class BadDriverError(Exception):
+            @property
+            def sqlstate(self):
+                raise ValueError("PRIVATE")
+
+        retryable = [driver_error(state) for state in ("08006", "40001", "40P01", "57P03", "55P03")]
+        retryable += [ConnectionResetError(), ConnectionRefusedError(), BrokenPipeError(),
+                      TimeoutError(), socket.gaierror(socket.EAI_AGAIN, "PRIVATE")]
+        permanent = [driver_error(state) for state in ("23505", "P0001", "57014", "28P01", None, [])]
+        permanent += [RuntimeError("40001"), BadDriverError(), socket.gaierror(socket.EAI_NONAME, "PRIVATE")]
+        for error in retryable + permanent:
+            self.cursor.execute.side_effect = error
+            with self.assertRaises(PostgresError) as caught:
+                self.store.append(record())
+            self.assertEqual(isinstance(caught.exception, RetryableExportError), error in retryable)
+            self.assertEqual(str(caught.exception), "PostgreSQL ingest failed")
+        self.cursor.execute.side_effect = driver_error("08006")
+        with self.assertRaises(PostgresError) as caught:
+            self.store.summary(**BOUNDS)
+        self.assertNotIsInstance(caught.exception, RetryableExportError)
+
+    def test_unknown_commit_outcome_replays_whole_batch(self):
+        # The server has committed but the client lost the acknowledgement.
+        self.db.transaction.return_value.__exit__.side_effect = [ConnectionResetError(), False]
+        self.cursor.fetchone.side_effect = [(2,), (0,)]
+        exporter = BatchExporter(self.store.append_many, interval_ms=60000, retry_ms=1)
+        self.addCleanup(exporter.close)
+        self.assertTrue(exporter.submit(record()))
+        self.assertTrue(exporter.submit(record(2)))
+        self.assertTrue(exporter.close())
+        first, replay = self.cursor.execute.call_args_list
+        self.assertEqual(first, replay)
+        self.assertEqual(self.connect.call_count, 2)
+        self.assertEqual(exporter.stats()["delivered"], 2)
+        self.assertEqual(exporter.stats()["retries"], 1)
+        self.assertEqual(exporter.stats()["failed"], 0)
+
+    def test_permanent_driver_failure_does_not_block_business_or_retry(self):
+        self.cursor.execute.side_effect = RuntimeError("PRIVATE")
+        exporter = BatchExporter(self.store.append_many, retry_ms=1)
+        self.addCleanup(exporter.close)
+        tracer = create_tracer(app="demo", environment="test", on_run_end=exporter.on_run_end)
+        with self.assertRaisesRegex(RuntimeError, "business"):
+            with tracer.run("inspect"):
+                raise RuntimeError("business")
+        self.assertTrue(exporter.close())
+        self.assertEqual(self.connect.call_count, 1)
+        self.assertEqual(exporter.stats()["failed"], 1)
+        self.assertEqual(exporter.stats()["retries"], 0)
+        self.assertEqual(tracer.lost, 0)
 
     def test_read_and_early_close(self):
         sample = record()
