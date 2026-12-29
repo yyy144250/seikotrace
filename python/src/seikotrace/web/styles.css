@@ -286,3 +286,37 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
   .insight-footer .actions { gap:4px 10px; }
   .insight summary,.insight .link { padding-block:6px; }
 }
+
+.cost-tabs { flex-wrap:wrap; }
+.split-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:18px 0; }
+.split-fields label { font-size:13px; font-weight:550; }
+.split-fields input { display:block; width:100%; margin-top:6px; }
+.split-error { color:var(--bad); }
+#split-result { min-width:0; display:grid; gap:18px; grid-template-columns:minmax(0,1fr); }
+@media(max-width:800px) {
+  .split-fields { grid-template-columns:minmax(0,1fr); }
+}
+
+.diagnosis { margin-top:20px; border-top:1px solid var(--line); padding-top:20px; overflow-wrap:anywhere; }
+.diagnosis .drivers,.diagnosis .lenses { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin:14px 0 18px; font-size:13px; }
+.diagnosis .drivers { background:var(--soft); border-radius:10px; padding:14px 16px; }
+.diagnosis .drivers small,.recommend small { margin-top:5px; }
+.diagnosis .lens { min-width:0; }
+.diagnosis .lenses { margin-bottom:0; gap:28px; }
+.diagnosis .charge { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:3px 8px; padding:9px 0; border-bottom:1px solid var(--line); }
+.diagnosis .charge:last-child { border:none; }
+.diagnosis .charge>div { min-width:0; }
+.diagnosis .charge small { margin-top:3px; }
+.diagnosis .up { color:var(--warm); }
+.diagnosis .down { color:var(--brand); }
+.recommend { margin-bottom:20px; padding:15px 17px; background:#f0faf6; border-left:3px solid var(--brand); border-radius:6px; font-size:13px; }
+.recommend h3 { color:#075e51; }
+.recommend code { font-weight:650; }
+.recommend p,.hint-row { margin-top:6px; }
+.hint-row span { font-weight:600; margin-right:12px; }
+.tool-lead+.tool-lead,details>.tool-lead { margin-top:13px; }
+@media(max-width:820px) {
+  .diagnosis .drivers,.diagnosis .lenses { grid-template-columns:minmax(0,1fr); gap:14px; }
+  .diagnosis .lens+.lens { border-top:1px solid var(--line); padding-top:14px; }
+  .hint-row span { display:block; }
+}

@@ -6,6 +6,7 @@ import {runs} from "./runs.js";
 import {detail} from "./detail.js";
 import {contextPage} from "./context.js";
 import {cost} from "./cost.js";
+import {readSplit,splitPeriods} from "./cost-split.js";
 import {compare} from "./compare.js";
 import {html, icon, options, timestamp, empty} from "./ui.js";
 
@@ -17,7 +18,7 @@ const pages = {
 const trendPage=["运行趋势",trends];
 const selection=()=>({before:"",after:"",confirmed:false});
 const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:"",
-  ...selection(),multiple:false,pairs:[],goal:"cost"});
+  ...selection(),multiple:false,pairs:[],goal:"cost",split:null});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -42,7 +43,8 @@ export function start(root, read) {
   let db, updated, error="", busy=false, sourceWindow;
   // Keep the original summary and its timestamp while inspecting a fixed interval.
   let summary, summaryUpdated, interval, origin, retries=[];
-  const inspecting=()=>interval || retries.length || state.detail || state.page==="compare";
+  const inspecting=()=>interval || retries.length || state.detail || state.page==="compare" ||
+    state.page==="cost" && state.dimension==="split";
   const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary,[data-bucket]") ||
     root.querySelector("details[open]") || win.getSelection()?.type==="Range";
   function body(page,rows,range) {
@@ -67,12 +69,13 @@ export function start(root, read) {
     return html`<div class="segment range">${[[0,"全部"],[1,"24 小时"],[7,"7 天"],[30,"30 天"]].map(([d,label])=>
       html`<button data-days="${d}" aria-pressed="${d===state.days}">${label}</button>`)}</div>`;
   }
+  const selectedRows=now=>windowed(db?.groups.get(state.scope) || [],state.days,now);
   function content() {
     if(!db && !sourceWindow) return error ? "" : empty("正在读取运行日志","在本机校验数据…");
     if (!sourceWindow && !db.count) return empty("还没有运行记录","请确认 SDK 已将运行写入指定的 JSONL 文件，完成一次任务后刷新。");
     const [title,page]=state.page==="trends"?trendPage:pages[state.page];
     const now=Date.now();
-    const rows=windowed(db?.groups.get(state.scope) || [],state.days,now);
+    const rows=selectedRows(now);
     if (state.detail && db) return detail(rows.find(r=>r.run.traceId===state.detail),db.rates,title);
     const [app,env,operation]=(state.scope||"").split(" · ");
     const source=db?.source || summary?.source;
@@ -97,7 +100,7 @@ export function start(root, read) {
       <div class="spacer"></div>
       ${(summary || db)?.demo?html`<span class="demo">模拟计量</span>`:""}
       <span class="source" role="status">${busy?"读取中":error?"读取异常":label}${updated?" · "+timestamp(updated,false):""}</span>
-      <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒刷新，查看固定时段、详情、对比或编辑时暂停">
+      <button class="autorefresh" id="auto" aria-pressed="${timer!==null}" title="每 15 秒刷新，查看固定时段、详情、对比、分段归因或编辑时暂停">
         ${timer===null?"自动刷新":inspecting()?"已暂停":"每 15 秒"}</button>
       <button class="square" id="refresh" title="刷新数据" aria-label="刷新数据" ${busy?"disabled":""}>${icon("refresh")}</button>
     </div>
@@ -133,6 +136,7 @@ export function start(root, read) {
     // A refreshed trace ID can now identify different measurements.
     if (state.multiple) Object.assign(state,selection());
     state.pairs=[];
+    state.split=null;
     state.confirmed=false;
     updated=Date.now();
     if (summary && !interval) summaryUpdated=updated;
@@ -194,6 +198,15 @@ export function start(root, read) {
     el?.focus({preventScroll:true});
     el?.setSelectionRange(selectionStart,selectionEnd);
   }
+  root.addEventListener("input",e=>{
+    if (!e.target.dataset.split) return;
+    state.split=readSplit(root);
+    root.querySelector("#split-result")?.remove();
+    const records=selectedRows(Date.now());
+    if (!records.length) return draw();
+    // Keep the edited input and its caret while counting the two time ranges.
+    root.querySelector("#split-preview").innerHTML=splitPeriods(records,state.split,db.rates).preview;
+  });
   root.addEventListener("input",search);
   root.addEventListener("compositionend",search);
   let prior, scroll=0;
@@ -254,7 +267,11 @@ export function start(root, read) {
     let focus;
     if ((mode || goal || days) && el.getAttribute("aria-pressed")==="true") return;
     if (page) {state.page=page;state.detail=null;}
-    else if (days) Object.assign(state,selection(),{days:Number(days),index:0,pairs:[]});
+    else if (days) Object.assign(state,selection(),{days:Number(days),index:0,pairs:[],split:null});
+    else if (el.id==="diagnose") {
+      state.split={...readSplit(root),confirmed:true};
+      focus="#split-result";
+    }
     else if (mode) {
       state.multiple=mode==="multiple";
       state.confirmed=false;

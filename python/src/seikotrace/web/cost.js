@@ -1,8 +1,9 @@
 import {html,stat,number,usd,empty} from "./ui.js";
 import {history} from "./history.js";
+import {splitPeriods} from "./cost-split.js";
 
 const kinds={tool:"工具",step:"步骤",model:"模型"};
-const dimensions={models:"按模型",stages:"按步骤",time:"按时间"};
+const dimensions={models:"按模型",stages:"按步骤",time:"按时间",split:"分段归因"};
 function breakdown(rows,total,stages) {
   if (!rows.length) return empty("没有模型调用","工具调用和本地步骤不会产生模型估价。");
   return html`<div class="tablewrap"><table class="ledger breakdown">
@@ -21,6 +22,7 @@ function breakdown(rows,total,stages) {
 
 export function cost({metrics:m,records},state,rates,range) {
   const key=state.dimension;
+  const split=key==="split"?splitPeriods(records,state.split,rates):null;
   const gaps=[
     [m.modelCalls-m.metered,"次未报告用量"], [m.missingRate,"次缺少单价"],
     [m.missingCache,"次缺少缓存拆分"], [m.dropped,"条步骤未记录"], [m.unknown,"次业务结果未知"]
@@ -32,14 +34,16 @@ export function cost({metrics:m,records},state,rates,range) {
     ${stat("token","已报告输出",m.metered?number(m.output):"—",`含推理 ${m.reasoningReports?number(m.reasoning):"未知"} · ${m.reasoningReports} 次上报`)}
   </div>
   <section class="panel">
-    <div class="between"><h2>费用分布</h2><div class="segment">
+    <div class="between"><h2>费用分布</h2><div class="segment cost-tabs">
       ${Object.entries(dimensions).map(([k,label])=>html`<button data-dimension="${k}" aria-pressed="${k===key}">${label}</button>`)}
     </div></div>
+    ${split?html`${split.controls}<div id="split-preview" class="actions" aria-live="polite">${split.preview}</div>`:html`
     ${key!=="time"?html`<p class="caption">${key==="stages"?"只归到模型调用的直属父步骤，没有父步骤时归到自身。":"按供应商与模型精确匹配单价。"}条形表示已计价小计中的占比。</p>`:""}
     ${gaps.length?html`<p class="notice">${gaps.join(" · ")}。未知项显示为 —，不会当作零费用。</p>`:""}
     ${key==="time"?history(records,range,rates):breakdown(m[key],m.costUsd,key==="stages")}
-    <p class="caption">实际计量覆盖 ${m.metered}/${m.modelCalls} 次。缓存和推理已包含在输入和输出内，仅汇总上报值。</p>
+    <p class="caption">实际计量覆盖 ${m.metered}/${m.modelCalls} 次。缓存和推理已包含在输入和输出内，仅汇总上报值。</p>`}
   </section>
+  ${split?.result?html`<div id="split-result" tabindex="-1">${split.result}</div>`:""}
   <section class="panel"><h2>费用怎么算？</h2>
     <p class="caption">每次成功成本 = 全部调用的估算费用 ÷ 成功的业务运行次数。缺少计价、结果未知或没有成功时不计算。</p>
     ${rates.length?html`<details><summary>查看本次价格表 · 美元 / 百万 Token</summary>
