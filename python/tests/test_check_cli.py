@@ -59,7 +59,7 @@ class CheckCLI(unittest.TestCase):
             self.assertIn(line, output)
         clipped = self.cli(1, "--candidate", "clipped")
         self.assertIn("发现回退", clipped)
-        self.assertIn("业务回退 example", clipped)
+        self.assertIn("业务回退 example\n需核对 no_success", clipped)
         self.cli(2, "--candidate", "PRIVATE")
         save(self.policy, dict(POLICY, minPairs=2))
         blocked = self.cli(3)
@@ -108,6 +108,21 @@ class CheckCLI(unittest.TestCase):
             save(path, raw)
             self.reject(*args)
             path.write_text(raw)
+
+    def test_raw_numbers_must_survive_parsing(self):
+        args = [*self.args, "--code", self.code]
+        for path, old, bad in ((self.policy, '"maxCostBps": 0', '"maxCostBps": -1e-400'),
+                               (self.code, '"line": 18', '"line": 18.0000000000000001'),
+                               (self.rates, '"input": 2', '"input": 1e-400'),
+                               (self.right, '"input":10', '"input":10.0000000000000001')):
+            raw = path.read_text()
+            self.assertIn(old, raw)
+            path.write_text(raw.replace(old, bad))
+            self.reject(*args)
+            path.write_text(raw)
+        self.rates.write_text(json.dumps(RATES).replace(": 2", ": 2.0000010"))
+        self.policy.write_text('{"version":1e0,"minPairs":1.00,"maxCostBps":0.0}')
+        self.cli(0)
 
     def test_flags_and_invalid_alternatives(self):
         self.reject(*self.args[:-2])

@@ -12,10 +12,12 @@ Only static labels and validated telemetry belong in records.
 from __future__ import annotations
 
 import json
+import math
 import os
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation
 from threading import Lock
 
 from .contract import parse_context_record
@@ -61,9 +63,24 @@ def _unique_keys(pairs):
     return result
 
 
+def _decimal(token):
+    # Accept 1.0 and 1e0, but never round a nonzero price to zero or a fraction to an integer.
+    value = float(token)
+    try:
+        if math.isfinite(value) and Decimal(token) == Decimal(str(value)):
+            return value
+    except InvalidOperation:
+        pass
+    raise ValueError("Invalid JSON number")
+
+
+def _parse_json(text):
+    return json.loads(text, object_pairs_hook=_unique_keys, parse_float=_decimal, parse_constant=_decimal)
+
+
 def _decode(line: bytes, number: int) -> dict:
     try:
-        raw = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_keys)
+        raw = _parse_json(line.decode("utf-8"))
         return parse_context_record(raw)
     except (ValueError, RecursionError):
         raise JournalError(f"Invalid journal record at line {number}") from None

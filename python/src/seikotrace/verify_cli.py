@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ._configuration import _case_label
 from .cost import _rates
-from .journal import Journal, _access, _unique_keys
+from .journal import Journal, _access, _parse_json
 from .locations import locate_code
 from .regression import check_regression
 from .verification import verify_optimization
@@ -28,7 +28,7 @@ def _private_json(path, expected):
         raw = stream.read(size)
         if len(raw) != size:
             raise ValueError()
-    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
+    value = _parse_json(raw.decode("utf-8"))
     # The SDK also accepts JSON text. A file must contain the object itself.
     if type(value) is not expected:
         raise ValueError()
@@ -132,10 +132,10 @@ def _format_check(result):
     labels = {"business": "业务回退", "total_cost": "总费用超限", "success_cost": "每次成功成本超限",
               "input": "输入超限", "review": "重复字节超限", "case_cost": "案例费用超限"}
     lines = [title[result["status"]], *_summary(result["verification"])]
-    if result["blockers"]:
-        lines.append("需核对 " + " / ".join(result["blockers"]))
     for item in result["violations"]:
         lines.append(labels[item["rule"]] + (" " + item["caseId"] if "caseId" in item else ""))
+    if result["blockers"]:
+        lines.append("需核对 " + " / ".join(result["blockers"]))
     if "code" in result:
         code = result["code"]
         lines.append(f'代码版本 {code["revision"]}，匹配 {len(code["locations"])} 项，未定位 {len(code["missing"])} 项')

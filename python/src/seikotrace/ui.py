@@ -16,7 +16,7 @@ from time import time_ns
 
 from .contract import parse_context_record
 from .cost import _rates as validate_rates
-from .journal import Journal, JournalError, _unique_keys
+from .journal import Journal, JournalError, _parse_json
 from .summary import parse_summary, valid_window
 
 
@@ -55,7 +55,7 @@ def _read_rates(path):
             raw = stream.read(_MAX_RATES + 1)
         if len(raw) > _MAX_RATES:
             raise _SnapshotError("limit")
-        rates = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
+        rates = _parse_json(raw.decode("utf-8"))
         validate_rates(rates)
         if any(row.keys() != {"provider", "model", "input", "cached", "output"} for row in rates):
             raise _SnapshotError("rates")

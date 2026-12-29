@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import Journal, JournalError, analyze_context, compare_context
+from .journal import _parse_json
 
 
 def _rates(path):
@@ -16,7 +17,7 @@ def _rates(path):
         raw = stream.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise ValueError("Rate file too large")
-    return json.loads(raw.decode("utf-8"))
+    return _parse_json(raw.decode("utf-8"))
 
 
 def _single(path):

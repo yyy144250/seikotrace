@@ -1,16 +1,15 @@
 """Strict JSON input shared by local sidecar manifests."""
 
-import json
 import re
 
 from .contract import _check, _record, valid_key
-from .journal import _unique_keys
+from .journal import _parse_json
 
 
 def _version_one(value, required, optional=""):
     if type(value) is str:
         _check(len(value) <= 1024 * 1024 and len(value.encode("utf-8")) <= 1024 * 1024)
-        value = json.loads(value, object_pairs_hook=_unique_keys)
+        value = _parse_json(value)
     data = _record(value, "version " + required, optional)
     _check(type(data["version"]) is int and data["version"] == 1)
     return data

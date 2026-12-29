@@ -50,6 +50,8 @@ locate("too many entries", "rejected", (_,map) => {
 locate("oversized map", "rejected", undefined, map => JSON.stringify(map).padEnd(1_048_576));
 locate("unknown version", "rejected", (_,map) => { map.version = true; });
 locate("extra member", "rejected", (_,map) => { map.source = "invalid"; });
+locate("rounded source line", "rejected", undefined,
+  map => JSON.stringify(map).replace('"line":1', '"line":1.0000000000000001'));
 locate("duplicate line key", "rejected", undefined,
   map => JSON.stringify(map).replace('"line":1', '"l\\u0069ne":2,"line":1'));
 for (const file of ["/tmp/main.ts", "../main.ts", "a\\b.py", "src/sk-private.js", "data.json"]) {
@@ -121,6 +123,11 @@ check("untrusted report", "rejected", (a) => { a[0].report = {status:"pass"}; })
 check("extra rate key", "rejected", (_,b,rates) => { rates[0].extra = true; });
 check("oversized policy", "rejected", undefined, p => JSON.stringify(p).padEnd(1_048_577));
 check("max policy size", "pass", undefined, p => JSON.stringify(p).padEnd(1_048_576));
+for (const value of ["1e-400", "499.9999999999999999", "9007199254740993", "1e999"]) {
+  check("lossy limit " + value, "rejected", undefined,
+    p => JSON.stringify(p).replace('"maxCostBps":0', '"maxCostBps":' + value));
+}
+check("exact exponents", "pass", undefined, () => '{"version":1.0,"minPairs":20e-1,"maxCostBps":0E+5}');
 check("duplicate policy key", "rejected", undefined, p => '{"maxCostBps":900,' + JSON.stringify(p).slice(1));
 for (const patch of [{minPairs:0}, {minPairs:501}, {maxCostBps:-1}, {maxCostBps:1_000_001},
   {maxInputBps:1.2}, {maxReviewBps:false}, {caseIds:["a","a"]}, {caseIds:["a".repeat(32)]}, {status:"pass"}]) {
