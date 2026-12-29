@@ -14,6 +14,8 @@ Python 服务端本地统计 Agent 的用量、费用与工具结果携带量。
 
 用 `diagnose_cost` 定位费用变化，用 `verify_optimization` 或 `python -m seikotrace verify` 验证同一批业务案例。见[费用归因、案例清单和回归示例](../docs/optimization.md)。
 
+用 `locate_code` 把运行中的工具与字段映射到应用声明的代码位置。运行 `python -m seikotrace check` 或调用 `check_regression` 比较两版业务结果与费用。见[代码定位和 CI 成本检查](../docs/cost-check.md)。
+
 ## 先跑两套独立应用
 
 在仓库根目录、macOS 或 Linux 上执行以下命令。需安装 uv，首次构建和安装框架依赖时需要包索引或已填充的缓存。

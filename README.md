@@ -31,6 +31,8 @@ sh scripts/demo-workbench.sh
 
 想知道工具返回的内容有没有拖高费用，运行 `sh scripts/demo-workbench.sh optimization`。按[费用归因与优化验证](docs/optimization.md)查看十组配对运行，再检查一个省钱却答错的反例。
 
+想在合并代码前拦住费用上涨，运行 `sh scripts/demo-workbench.sh check`。在「前后对比 → 多个案例」同时选中 `artifacts/optimization` 下的 `reverse.json`、`policy.json` 和 `code.json`，验证后查看超限规则、工具与代码行。见[代码定位和 CI 成本检查](docs/cost-check.md)。
+
 ## 选择服务端语言
 
 | 服务 | 安装与验证 | 可以从这里入手 |

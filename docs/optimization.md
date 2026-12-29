@@ -40,7 +40,7 @@ node dist/cli.js verify "$d/runs.jsonl" --cases "$d/cases.json" --rates "$d/rate
 PYTHONPATH=python/src python3 -m seikotrace verify "$d/runs.jsonl" --cases "$d/cases.json" --rates "$d/rates.json" --goal context --json
 ```
 
-安装 SDK 后可分别用 `seikotrace verify` 和 `python -m seikotrace verify`。默认目标是 `cost`，默认候选是 `optimized`。成功产出报告时退出码为零。CI 需要读 `--json` 的 `verdict`。
+安装 SDK 后可分别用 `seikotrace verify` 和 `python -m seikotrace verify`。默认目标是 `cost`，默认候选是 `optimized`。成功产出报告时退出码为零。使用此命令时，CI 需读 `--json` 的 `verdict`。要按预算和业务结果直接判断退出码，请用 [`check`](cost-check.md)。
 
 | verdict | 下一步 |
 | --- | --- |
