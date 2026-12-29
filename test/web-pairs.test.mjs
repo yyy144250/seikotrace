@@ -321,3 +321,47 @@ test("a cost violation shows the imported business ID even if the total cost goe
   assert.match(get("#gate [data-rule=case_cost]").textContent,/单案例费用超限.*winter/);
   assert.doesNotMatch(get("#gate").textContent,/[a-f0-9]{32}/);
 });
+
+test("lead with the largest tool change and group repeated rule hits while keeping each business ID",async t=>{
+  const {root,get,click,pair,records,app}=await mount(t);
+  const doc=root.ownerDocument;
+  doc.defaultView.location.hash="local-token";
+  const row=records[0];
+  Object.assign(row.run.spans[1],{name:"wide",outputBytes:3000});
+  Object.assign(row.flow.sources[0],{name:"wide",bytes:3000,sentBytes:9000,preparedBytes:6000});
+  await app.refresh();
+  pair(1,0);
+  pair(3,2);
+  click("#verify");
+  assert.match(get(".tool-delta").textContent,/wide/);
+  assert.match(get("#verification h2").textContent,/总费用上升/);
+  assert.match(get("#gate-summary").textContent,/CI 未检查/);
+  let picked=false;
+  get("#policy-file").addEventListener("click",()=>{picked=true;});
+  click("#gate-jump");
+  assert.equal(picked,true);
+  await send(get,"#policy-file",policy);
+  const summary=get("#gate-summary");
+  assert.ok(summary.compareDocumentPosition(get("#verification")) & 4);
+  assert.match(summary.textContent,/CI 未通过.*总费用超限.*5 项规则/);
+  const group=get("#gate .gate-issues details");
+  assert.equal(group.open,false);
+  assert.match(group.querySelector("summary").textContent,/单案例费用超限 · 2 个案例/);
+  assert.deepEqual([...root.querySelectorAll("#gate [data-rule]")].map(e=>e.dataset.rule),
+    ["total_cost","success_cost","input","review","case_cost","case_cost"]);
+  click("#gate .gate-issues summary");
+  assert.ok(group.open);
+  assert.match(group.textContent,/case-1.*case-2/s);
+  get("#gate-jump").focus();
+  click("#gate-jump");
+  assert.equal(doc.activeElement,get("#gate"));
+  assert.equal(doc.defaultView.location.hash,"#local-token");
+  await send(get,"#policy-file",{version:1,minPairs:2,maxCostBps:10000});
+  assert.match(get("#gate-summary").textContent,/CI 通过.*已核对 2 对/);
+  await send(get,"#policy-file",{...policy,minPairs:3});
+  assert.match(get("#gate-summary").textContent,/CI 证据不足.*配对数量不足/);
+  await send(get,"#policy-file",{});
+  assert.match(get("#gate-summary").textContent,/CI 未检查.*导入失败/);
+  click("[data-goal=context]");
+  assert.equal(get("#gate-summary"),null);
+});

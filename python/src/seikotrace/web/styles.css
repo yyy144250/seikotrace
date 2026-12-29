@@ -361,3 +361,16 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
 .gate-limits { display:flex; flex-wrap:wrap; gap:5px 18px; }
 .case-row>b { max-width:160px; overflow-wrap:anywhere; }
 .tool-delta>div { min-width:0; }
+
+#gate-summary { padding:12px 17px; border-radius:10px; font-size:13px; background:white; border:1px solid var(--line); }
+#gate-summary b { margin-right:10px; font-size:14px; }
+#gate-summary[data-status=pass] { background:var(--mint); border-color:transparent; color:var(--brand); }
+#gate-summary[data-status=fail] { background:#fff2ed; border-color:transparent; color:var(--bad); }
+#gate-summary[data-status=inconclusive] { background:#fff5e0; border-color:transparent; color:var(--warm); }
+#gate-summary:not([data-status=pending]) button { color:inherit; text-decoration:underline; text-underline-offset:3px; }
+.gate-issues { display:flex; flex-wrap:wrap; gap:0 18px; }
+.gate-issues details { flex-basis:100%; min-width:0; }
+.gate-issues summary { color:var(--bad); padding-top:6px; }
+.gate-cases { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:0 15px; }
+.tool-delta.strongest { background:var(--soft); padding:10px 12px; border-radius:8px; border:none; }
+.strongest>div>code,.strongest>span { font-weight:620; }

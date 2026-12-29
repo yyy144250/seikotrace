@@ -303,6 +303,11 @@ export function start(root, read) {
     const el=e.target.closest("button") || e.target.closest("tr[data-run]");
     if(!el || el.disabled) return;
     if(el.id==="drivers") return toggleDiagnosis();
+    // Preserve the local authorization fragment when jumping to the policy result.
+    if(el.id==="gate-jump") {
+      const result=root.querySelector("#gate");
+      return result?result.focus():root.querySelector("#policy-file").click();
+    }
     if(el.id==="refresh") return refresh();
     if(el.dataset.window) return refresh(false,el.dataset.window);
     if (el.dataset.bucket && !busy) {

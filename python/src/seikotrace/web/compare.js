@@ -51,7 +51,10 @@ function comparison(before,after,rates) {
 }
 
 function toolChanges(tools,point) {
-  return tools.length?html`<h3>工具变化</h3>${tools.map(t=>html`<div class="between tool-delta">
+  // Repeated bytes are part of sent bytes. Rank by the larger change without adding them.
+  const impact=t=>Math.max(Math.abs(t.reviewDeltaBytes),Math.abs(t.sentDeltaBytes));
+  const ranked=[...tools].sort((a,b)=>impact(b)-impact(a));
+  return ranked.length?html`<h3>工具变化</h3>${ranked.map((t,i)=>html`<div class="between tool-delta${i===0 && ranked.length>1 && impact(t)?" strongest":""}">
     <div><code>${t.name}</code>${point?.("tool",t.name)}</div><span>重复 ${delta(t.reviewDeltaBytes,bytes)} · 发送 ${delta(t.sentDeltaBytes,bytes)}</span></div>`)}`:"";
 }
 
@@ -60,7 +63,7 @@ function verification(v,point) {
   const target=v.goal==="context"?"总费用、每次成功成本、重复量和发送量":"总费用和每次成功成本";
   const titles={
     observed:`这 ${a.runs} 对案例的${target}均下降`,
-    not_observed:`${target}未同时下降`,
+    not_observed:v.deltaUsd>0?"估算总费用上升":v.perSuccessDeltaUsd>0?"每次成功成本上升":`${target}未同时下降`,
     regression:"调整后有原本成功的案例未成功",
     inconclusive:"证据不足，暂时无法确认优化效果"
   };
@@ -104,9 +107,9 @@ function pairedCases(state,byId,used,rates) {
   if (ready && state.confirmed) {
     const before=side("before"),after=side("after");
     try {
-      v=verifyOptimization(before,after,rates,goal);
-      code=codePanel(after.map(c=>c.record),state.checks.code,"候选");
       gate=gatePanel(before,after,rates,state.checks.policy,reasons);
+      v=gate.verification?.goal===goal?gate.verification:verifyOptimization(before,after,rates,goal);
+      code=codePanel(after.map(c=>c.record),state.checks.code,"候选");
     }
     catch (error) {
       if (!(error instanceof RangeError)) throw error;
@@ -119,7 +122,7 @@ function pairedCases(state,byId,used,rates) {
     return html`<div><small>${label} · ${record?timestamp(record.run.startedAt):"已超出范围"}</small>
       ${record?html`<button class="mono link" data-run="${id}">${id} ${icon("next")}</button>`:html`<code>${id}</code>`}</div>`;
   }
-  return html`${v?verification(v,code.point):""}${gate}${code?.panel}<section class="panel">
+  return html`${v?html`${gate.summary}${verification(v,code.point)}${gate.panel}${code.panel}`:""}<section class="panel">
     <div class="between">
       <div class="actions"><h2>${imported?"清单候选 "+state.candidate+" · ":"已确认 "}${pairs.length} 对案例</h2>
         ${pairs.length?html`<button class="link" id="clear-pairs">清空配对</button>`:""}</div>
