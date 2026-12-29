@@ -1,3 +1,4 @@
+import {RetryableExportError} from "./batch.js";
 import {fileURLToPath} from "node:url";
 import {contextRecord, parseContextRecord, type ContextRecord} from "./context-record.js";
 import {validateRates, type Rate} from "./cost.js";
@@ -31,6 +32,20 @@ const detail = `SELECT CASE WHEN sum(octet_length(record::text) + 1)
     AND started_ms >= $5 AND started_ms < $6
   ORDER BY started_ms, trace_id LIMIT $7`;
 
+// Replay only ingest, which checks existing trace IDs and their exact records.
+// Cancellation, bad credentials, conflicts, and unknown failures are terminal.
+const transient = new Set([
+  "08000", "08001", "08003", "08006", "08007", "40001", "40P01", "53300", "55P03",
+  "57P01", "57P02", "57P03", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "EAI_AGAIN",
+]);
+
+function retryable(error: unknown) {
+  try {
+    const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+    return typeof code === "string" && transient.has(code);
+  } catch { return false; }
+}
+
 /** Bind one trusted scope for the lifetime of the callbacks, independently of HTTP input. */
 export function createPostgresStore(pool: PostgresQuery, {tenant, app, environment, name}: PostgresScope) {
   if (typeof pool?.query !== "function" || !validKey(tenant) || !validKey(app) ||
@@ -43,8 +58,9 @@ export function createPostgresStore(pool: PostgresQuery, {tenant, app, environme
       const {rows} = await pool.query(sql, values);
       if (!Array.isArray(rows)) throw new Error();
       return rows;
-    } catch {
+    } catch (error) {
       // Driver errors may contain connection details, SQL parameters or record contents.
+      if (sql === ingest && retryable(error)) throw new RetryableExportError("PostgreSQL query failed");
       throw new Error("PostgreSQL query failed");
     }
   }
