@@ -2,6 +2,7 @@ import { analyzeContext } from "./aggregate.js";
 import { checkedRuns } from "./cohort.js";
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { summarize, type Metrics, type Rate } from "./cost.js";
+import { REVIEW_BYTES } from "./patterns.js";
 import type { Model, Span } from "./wire.js";
 
 type Stage = Pick<Span, "kind" | "name">;
@@ -29,6 +30,13 @@ export interface CostDiagnosis {
   models: Charge<Model>[];
   stages: Charge<Stage>[];
   tokens: Charge<Token>[];
+  advice: ("calls" | "input" | "cache" | "output")[];
+  /** Wire repetition per run. Field totals refer to sampled compact values in the second cohort only. */
+  tools: {
+    name:string; beforeBytes:number; afterBytes:number; deltaBytes:number; affectedRuns:number;
+    action:"duplicate" | "carry";
+    field:{name:string; reviewCompactBytes:number; eligibleRuns:number} | null;
+  }[];
 }
 
 function compare(a:string, b:string) {
@@ -103,6 +111,38 @@ function issues(a:Side, b:Side) {
   return result;
 }
 
+// Require recurring observations. A single large payload, sampling gap or
+// increased traffic alone cannot justify changing how a tool sends results.
+function toolLeads(a:Side, b:Side) {
+  const previous = new Map(a.context.tools.map(t=>[t.name,t.reviewBytes]));
+  const tools:CostDiagnosis["tools"] = [];
+  for (const t of b.context.tools) {
+    if (t.profile.pattern!=="recurring" || t.reviewBytes<REVIEW_BYTES) continue;
+    const beforeBytes = (previous.get(t.name) ?? 0) / a.summary.runs;
+    const afterBytes = t.reviewBytes / b.summary.runs;
+    if (afterBytes<=beforeBytes) continue;
+    const f = t.fields.find(f=>f.eligibleRuns>=3 && f.reviewCompactBytes>=REVIEW_BYTES);
+    tools.push({name:t.name,beforeBytes,afterBytes,deltaBytes:afterBytes-beforeBytes,
+      affectedRuns:t.affectedRuns,action:t.reviewDuplicateBytes*2>=t.reviewBytes ? "duplicate" : "carry",
+      field:f ? {name:f.name,reviewCompactBytes:f.reviewCompactBytes,eligibleRuns:f.eligibleRuns} : null});
+  }
+  return tools.sort((x,y)=>y.deltaBytes-x.deltaBytes || compare(x.name,y.name));
+}
+
+function advise(a:Side, b:Side, report:CostDiagnosis) {
+  const x = a.summary, y = b.summary;
+  const rises = (before:bigint|number, after:bigint|number)=>
+    BigInt(after)*BigInt(x.runs) > BigInt(before)*BigInt(y.runs);
+  if (rises(x.modelCalls,y.modelCalls)) report.advice.push("calls");
+  if (rises(x.input,y.input) && rises(a.tokens.uncached+a.tokens.cached,b.tokens.uncached+b.tokens.cached)) {
+    report.advice.push("input");
+    report.tools = toolLeads(a,b);
+  }
+  if (x.input && y.input && BigInt(x.cached)*BigInt(y.input)>BigInt(y.cached)*BigInt(x.input))
+    report.advice.push("cache");
+  if (rises(x.output,y.output) && rises(a.tokens.output,b.tokens.output)) report.advice.push("output");
+}
+
 /** Independent cohorts with one price table. This does not establish causal effects. */
 export function diagnoseCost(before:readonly ContextRecord[], after:readonly ContextRecord[],
                              rates:readonly Rate[]=[]): CostDiagnosis {
@@ -114,7 +154,7 @@ export function diagnoseCost(before:readonly ContextRecord[], after:readonly Con
   const table = rates.map(({provider,model,input,cached,output})=>({provider,model,input,cached,output}));
   const a = side(left,table), b = side(right,table);
   const result:CostDiagnosis = {before:a.summary,after:b.summary,issues:issues(a,b),deltaUsd:null,
-    volumeUsd:null,unitUsd:null,perRunDeltaUsd:null,models:[],stages:[],tokens:[]};
+    volumeUsd:null,unitUsd:null,perRunDeltaUsd:null,models:[],stages:[],tokens:[],advice:[],tools:[]};
   const n = a.summary.runs, m = b.summary.runs;
   if (result.issues.includes("sample") || a.summary.perRunUsd===null || b.summary.perRunUsd===null)
     return result;
@@ -131,5 +171,6 @@ export function diagnoseCost(before:readonly ContextRecord[], after:readonly Con
   else for (const kind of ["uncached","cached"] as const)
     result.tokens.push({kind,...charges(x[kind],y[kind],n,m)});
   result.tokens.push({kind:"output",...charges(x.output,y.output,n,m)});
+  if (!result.issues.length && result.perRunDeltaUsd>0) advise(a,b,result);
   return result;
 }

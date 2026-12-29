@@ -89,3 +89,63 @@ test("a trillionth of a dollar survives large common charges and changing run co
   assert.equal(d.models[0].deltaUsd,d.perRunDeltaUsd);
   assert.equal(d.stages[0].deltaUsd,d.perRunDeltaUsd);
 });
+
+test("recurring carry and copies yield separate leads, never dollar estimates for payloads",async()=>{
+  const a = await cohort({calls:1});
+  for (const row of a) call(row).usage.cached = 5;
+  const payload = "PRIVATE".repeat(100);
+  const text = JSON.stringify({blob:payload});
+  const fields = {read:["blob"]};
+  const b = await cohort({text,fields,input:100},12);
+  call(b[0]).requestId = "12345678-1234-1234-1234-123456789abc";
+  const d = diagnoseCost(a,b,rates);
+  assert.deepEqual(d.advice,["calls","input","cache","output"]);
+  assert.deepEqual(d.tools,[{name:"read",action:"carry",beforeBytes:0,afterBytes:text.length,
+    deltaBytes:text.length,affectedRuns:12,
+    field:{name:"blob",reviewCompactBytes:12*(payload.length+2),eligibleRuns:12}}]);
+  const json = JSON.stringify(d);
+  for (const secret of [payload,call(b[0]).requestId,b[0].run.traceId,call(b[0]).id])
+    assert.ok(!json.includes(secret));
+  const copies = await cohort({text,fields,input:100,copies:2,calls:1});
+  assert.equal(diagnoseCost(a,copies,rates).tools[0].action,"duplicate");
+  const larger = await cohort({text:text.repeat(2),input:100},12);
+  assert.equal(diagnoseCost(a,larger,rates).deltaUsd,d.deltaUsd);
+  assert.deepEqual(diagnoseCost(b,a,rates).advice,[]);
+});
+
+test("distinguish traffic and outliers from recurring, sufficiently sampled evidence",async()=>{
+  const text = "x".repeat(5000);
+  const a = await cohort({text}), b = await cohort({text},15);
+  const traffic = diagnoseCost(a,b,rates);
+  assert.ok(traffic.volumeUsd>0);
+  assert.equal(traffic.unitUsd,0);
+  assert.deepEqual(traffic.advice,[]);
+  const light = await cohort(), heavier = await cohort({text:"x".repeat(500),input:50});
+  heavier[0] = await record({text,input:50});
+  assert.deepEqual(diagnoseCost(light,heavier,rates).tools,[]);
+  const sample = {text:JSON.stringify({detail:text}),fields:{read:["detail"]},input:50};
+  heavier[0] = await record(sample);
+  heavier[1] = await record(sample);
+  assert.equal(diagnoseCost(light,heavier,rates).tools[0].field,null);
+  heavier[2] = await record(sample);
+  assert.equal(diagnoseCost(light,heavier,rates).tools[0].field.name,"detail");
+});
+
+test("context, outcomes, cache reporting and model mix individually block advice",async()=>{
+  const a = await cohort(), b = await cohort({input:100,text:"x".repeat(600)});
+  const flat = [{...rates[0],cached:2}];
+  for (const [issue,edit] of [
+    ["context",r=>r.flow.dropped++],
+    ["outcome",r=>r.run.status="canceled"],
+    ["cache_unknown",r=>delete call(r).usage.cached],
+    ["model_mix",r=>call(r).model="other"],
+  ]) {
+    const rows = structuredClone(b);
+    edit(rows[0]);
+    const d = diagnoseCost(a,rows,[...flat,{...flat[0],model:"other"}]);
+    assert.ok(d.perRunDeltaUsd>0);
+    assert.deepEqual(d.issues,[issue]);
+    assert.deepEqual(d.advice,[]);
+    assert.deepEqual(d.tools,[]);
+  }
+});
