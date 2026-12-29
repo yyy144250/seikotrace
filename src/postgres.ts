@@ -93,6 +93,28 @@ export function createPostgresStore(pool: PostgresQuery, {tenant, app, environme
     return inserted;
   }
 
+  /** Replay a journal snapshot without deleting it. Earlier batches stay committed on error. */
+  async function replay(journal: {read(): AsyncIterable<ContextRecord>}) {
+    let records = 0, inserted = 0, bytes = 2;
+    let batch: ContextRecord[] = [];
+    async function commit() {
+      inserted += await appendMany(batch);
+      records += batch.length;
+      batch = [];
+      bytes = 2;
+    }
+    for await (const value of journal.read()) {
+      const record = validate(value);
+      const size = Buffer.byteLength(JSON.stringify(record));
+      if (batch.length && bytes + size + 1 > maxBytes) await commit();
+      bytes += size + (batch.length ? 1 : 0);
+      batch.push(record);
+      if (batch.length === 256) await commit();
+    }
+    if (batch.length) await commit();
+    return {records, inserted};
+  }
+
   function append(record: ContextRecord) { return appendMany([record]); }
   async function onRunEnd(report: Report) { await append(contextRecord(report)); }
 
@@ -125,5 +147,5 @@ export function createPostgresStore(pool: PostgresQuery, {tenant, app, environme
     return parseSummary({scope, buckets:rows.map(row => row.bucket)}, window);
   }
 
-  return {append, appendMany, onRunEnd, read, summary};
+  return {append, appendMany, onRunEnd, read, summary, replay};
 }

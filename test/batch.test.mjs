@@ -60,7 +60,7 @@ test("UTF-8 limits include the active prefix and exact array framing", async () 
   assert.equal(exporter.submit(row), true);
   assert.equal(exporter.submit(row), false);
   assert.equal(exporter.submit({...row, secret:"private"}), false);
-  assert.deepEqual(exporter.stats(), {accepted:3, delivered:0, failed:0, overflow:1, invalid:1,
+  assert.deepEqual(exporter.stats(), {accepted:3, delivered:0, archived:0, failed:0, overflow:1, invalid:1,
     rejectedClosed:0, retries:0, timeouts:0, pending:3, pendingBytes:3*bytes, inFlight:2});
   gate.resolve();
   assert.equal(await exporter.flush(), true);
@@ -129,7 +129,7 @@ test("timeouts detach individual waiters without freeing capacity or replaying a
   assert.equal(await remaining, true);
   assert.equal(await exporter.close(0), true);
   assert.equal(calls, 2);
-  assert.deepEqual(exporter.stats(), {accepted:2, delivered:2, failed:0, overflow:1, invalid:0,
+  assert.deepEqual(exporter.stats(), {accepted:2, delivered:2, archived:0, failed:0, overflow:1, invalid:0,
     rejectedClosed:1, retries:0, timeouts:2, pending:0, pendingBytes:0, inFlight:0});
 });
 

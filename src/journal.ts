@@ -94,11 +94,11 @@ export function createJournal(path: string, {maxBytes = 64 * 1024 * 1024}: {maxB
     }
   }
 
-  async function append(report: Report): Promise<void> {
+  async function persist(snapshot: () => ContextRecord): Promise<void> {
     if (pending >= 64) throw new Error("Journal queue is full");
     let line: Buffer;
     try {
-      line = Buffer.from(JSON.stringify(contextRecord(report)) + "\n");
+      line = Buffer.from(JSON.stringify(snapshot()) + "\n");
     } catch {
       throw new TypeError("Invalid journal report");
     }
@@ -144,5 +144,7 @@ export function createJournal(path: string, {maxBytes = 64 * 1024 * 1024}: {maxB
     }
   }
 
-  return {append, read};
+  const append = (report: Report) => persist(() => contextRecord(report));
+  const appendRecord = (record: ContextRecord) => persist(() => parseContextRecord(record));
+  return {append, appendRecord, read};
 }

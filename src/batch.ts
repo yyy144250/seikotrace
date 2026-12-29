@@ -22,6 +22,8 @@ export interface BatchOptions {
   intervalMs?: number;
   maxRetries?: number;
   retryMs?: number;
+  /** Archive individual records only after transient retries run out. */
+  fallback?: {appendRecord(record: ContextRecord): Promise<void>};
 }
 
 type Write = (records: readonly ContextRecord[]) => Promise<number | void>;
@@ -34,9 +36,11 @@ function check(n: number, min: number, max: number) {
 /** One FIFO writer. An acknowledgement covers the entire batch, including exact duplicates. */
 export function createBatchExporter(appendMany: Write, {
   maxRecords = 1024, maxBytes = 8 * MiB, batchSize = 64, batchBytes = 4 * MiB + 2,
-  intervalMs = 1000, maxRetries = 3, retryMs = 100,
+  intervalMs = 1000, maxRetries = 3, retryMs = 100, fallback,
 }: BatchOptions = {}) {
   if (typeof appendMany !== "function") throw new TypeError("Invalid batch writer");
+  if (fallback !== undefined && typeof fallback?.appendRecord !== "function")
+    throw new TypeError("Invalid batch fallback");
   check(maxRecords, 1, 65536);
   check(maxBytes, 1, 256 * MiB);
   check(batchSize, 1, 256);
@@ -46,7 +50,7 @@ export function createBatchExporter(appendMany: Write, {
   check(retryMs, 1, 60000);
 
   const queue: Entry[] = [];
-  const totals = {accepted:0, delivered:0, failed:0, overflow:0, invalid:0, rejectedClosed:0, retries:0, timeouts:0};
+  const totals = {accepted:0, delivered:0, archived:0, failed:0, overflow:0, invalid:0, rejectedClosed:0, retries:0, timeouts:0};
   const waiters = new Set<() => void>();
   // Schedule work outside callers' request-local async contexts.
   const schedule = AsyncLocalStorage.bind(wake);
@@ -55,7 +59,7 @@ export function createBatchExporter(appendMany: Write, {
   let timer: NodeJS.Timeout | undefined;
 
   function stats() { return {...totals, pending:queue.length, pendingBytes, inFlight}; }
-  function settled() { return totals.delivered + totals.failed; }
+  function settled() { return totals.delivered + totals.archived + totals.failed; }
 
   function submit(record: ContextRecord): boolean {
     if (closed) { totals.rejectedClosed++; return false; }
@@ -92,15 +96,30 @@ export function createBatchExporter(appendMany: Write, {
     setImmediate(send);
   }
 
+  async function archive(batch: Entry[]) {
+    let archived = 0;
+    if (fallback) {
+      for (const entry of batch) {
+        try {
+          await fallback.appendRecord(JSON.parse(entry.json));
+          archived++;
+        } catch { /* Account for each failed record without retaining the error. */ }
+      }
+    }
+    return archived;
+  }
+
   async function write(batch: Entry[]) {
     for (let attempt = 0; ; attempt++) {
       try {
         // Reparse on each attempt, even if the writer mutated its previous input.
         const inserted = await appendMany(batch.map(entry => JSON.parse(entry.json)));
-        return inserted === undefined ||
-          (Number.isSafeInteger(inserted) && inserted >= 0 && inserted <= batch.length);
+        if (inserted !== undefined &&
+            (!Number.isSafeInteger(inserted) || inserted < 0 || inserted > batch.length)) return 0;
+        return batch.length;
       } catch (error) {
-        if (attempt >= maxRetries || !(error instanceof RetryableExportError)) return false;
+        if (!(error instanceof RetryableExportError)) return 0;
+        if (attempt >= maxRetries) return "exhausted";
         await sleep(Math.min(60000, retryMs * 2 ** attempt), undefined, {ref:false});
         totals.retries++;
       }
@@ -117,9 +136,13 @@ export function createBatchExporter(appendMany: Write, {
       inFlight++;
     }
     // Leave the active prefix charged against both budgets through all retries.
-    const delivered = await write(queue.slice(0, inFlight)).catch(() => false);
-    if (delivered) totals.delivered += inFlight;
-    else totals.failed += inFlight;
+    const batch = queue.slice(0, inFlight);
+    const result = await write(batch).catch(() => 0);
+    const archived = result === "exhausted" ? await archive(batch) : 0;
+    const delivered = result === "exhausted" ? 0 : result;
+    totals.delivered += delivered;
+    totals.archived += archived;
+    totals.failed += inFlight - delivered - archived;
     queue.splice(0, inFlight);
     pendingBytes -= bytes;
     inFlight = 0;
