@@ -15,7 +15,7 @@ interface Sample {
   received: Receipt[];
 }
 
-const expected = {
+export const expected = {
   direct: { status: "diagnosed", dependency: "pdf-reader", path: ["app", "pdf-reader"],
     growthBytes: 80000, excessBytes: 30000 },
   transitive: { status: "diagnosed", dependency: "geo-data", path: ["app", "charts", "geo-data"],
