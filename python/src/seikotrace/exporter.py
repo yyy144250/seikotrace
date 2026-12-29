@@ -16,6 +16,10 @@ from .journal import Journal
 _MIB = 1024 * 1024
 
 
+class ArchiveOnlyError(Exception):
+    """An uncertain delivery may be journaled, but must not trigger retries."""
+
+
 class RetryableExportError(Exception):
     """The sink explicitly permits replay of this whole batch."""
 
@@ -30,7 +34,7 @@ class BatchExporter:
     """One FIFO worker. Use a synchronous, atomic, idempotent append_many sink.
 
     None or a valid insertion count (including zero) acknowledges every record.
-    Only exhausted retryable failures are eligible for the optional journal.
+    The optional journal covers exhausted retries and archive-only failures.
     Set I/O deadlines on the sink itself. Call close before process shutdown.
     """
 
@@ -180,6 +184,8 @@ class BatchExporter:
                 if result is None or (type(result) is int and 0 <= result <= len(batch)):
                     return len(batch), 0
                 return 0, 0
+            except ArchiveOnlyError:
+                break
             except RetryableExportError:
                 continue
             except (Exception, asyncio.CancelledError):

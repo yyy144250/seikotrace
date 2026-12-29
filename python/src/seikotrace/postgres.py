@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .contract import parse_context_record, valid_key, valid_name
 from .cost import _rates as validate_rates
-from .exporter import RetryableExportError
+from .exporter import ArchiveOnlyError, RetryableExportError
 from .journal import Journal
 from .summary import parse_summary, valid_summary_window, valid_window
 
@@ -45,6 +45,10 @@ class RetryablePostgresError(PostgresError, RetryableExportError):
     """An ingest can be retried with exactly the same validated batch."""
 
 
+class UnconfirmedConnectionError(PostgresError, ArchiveOnlyError):
+    """libpq reported a bad connection without a specific SQLSTATE."""
+
+
 _RETRYABLE_STATES = {
     "08000", "08001", "08003", "08006", "08007",  # connection / unknown commit
     "40001", "40P01", "53300", "55P03",          # contention / capacity
@@ -55,12 +59,23 @@ _RETRYABLE_STATES = {
 def _retryable(error: Exception) -> bool:
     # Unknown driver errors, including generic OperationalError, fail closed.
     try:
+        if isinstance(error, RetryableExportError):
+            return True
         state = getattr(error, "sqlstate", None)
         if state is not None:
             return type(state) is str and state in _RETRYABLE_STATES
         return (isinstance(error, (ConnectionResetError, ConnectionRefusedError,
                                    BrokenPipeError, TimeoutError))
                 or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+    except Exception:
+        return False
+
+
+def _unconfirmed_connection(error: Exception) -> bool:
+    # libpq CONNECTION_BAD (1) can mean either an outage or bad credentials.
+    # Do not inspect error text, assume a cause or repeat authentication.
+    try:
+        return getattr(error, "sqlstate", None) is None and error.pgconn.status == 1
     except Exception:
         return False
 
@@ -121,6 +136,8 @@ class PostgresStore:
         except Exception as error:
             if _retryable(error):
                 raise RetryablePostgresError("PostgreSQL ingest failed") from None
+            if _unconfirmed_connection(error):
+                raise UnconfirmedConnectionError("PostgreSQL ingest failed") from None
             raise PostgresError("PostgreSQL ingest failed") from None
 
     def replay(self, journal: Journal) -> dict[str, int]:

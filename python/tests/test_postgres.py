@@ -80,7 +80,7 @@ class PostgresTests(unittest.TestCase):
                 raise ValueError("PRIVATE")
 
         retryable = [driver_error(state) for state in ("08006", "40001", "40P01", "57P03", "55P03")]
-        retryable += [ConnectionResetError(), ConnectionRefusedError(), BrokenPipeError(),
+        retryable += [RetryableExportError("PRIVATE"), ConnectionResetError(), ConnectionRefusedError(), BrokenPipeError(),
                       TimeoutError(), socket.gaierror(socket.EAI_AGAIN, "PRIVATE")]
         permanent = [driver_error(state) for state in ("23505", "P0001", "57014", "28P01", None, [])]
         permanent += [RuntimeError("40001"), BadDriverError(), socket.gaierror(socket.EAI_NONAME, "PRIVATE")]

@@ -41,7 +41,9 @@ const transient = new Set([
 
 function retryable(error: unknown) {
   try {
+    if (error instanceof RetryableExportError) return true;
     const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+    if (code === "ENOENT") return Object.getOwnPropertyDescriptor(error, "syscall")?.value === "connect";
     return typeof code === "string" && transient.has(code);
   } catch { return false; }
 }

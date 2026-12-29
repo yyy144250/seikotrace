@@ -123,6 +123,21 @@ class ExportRecovery(unittest.TestCase):
         self.assertEqual(exporter.stats()["delivered"], 2)
         self.check_rows([4, 5])
 
+    def test_missing_socket_archives_without_guessing_at_authentication(self):
+        # psycopg reports a bad connection without a SQLSTATE here. It can also do
+        # this on permanent failures, so keep the data without retrying blindly.
+        path = Path(self.stack.enter_context(TemporaryDirectory()))
+        fallback = Journal(path / "pending.jsonl")
+        exporter = self.exporter(lambda: psycopg.connect(host=str(path), dbname=self.name,
+                                                        connect_timeout=2), fallback=fallback)
+        self.assertTrue(exporter.submit(record(8)))
+        self.assertTrue(exporter.close())
+        self.assertEqual(exporter.stats()["retries"], 0)
+        self.assertEqual(exporter.stats()["archived"], 1)
+        store = PostgresStore(lambda: connect(self.name), **SCOPE)
+        self.assertEqual(store.replay(fallback), dict(records=1, inserted=1))
+        self.check_rows([8])
+
     def test_persistent_lock_then_restart(self):
         path = Path(self.stack.enter_context(TemporaryDirectory()), "recovery.jsonl")
         self.db.execute("LOCK TABLE seikotrace.runs IN ACCESS EXCLUSIVE MODE")

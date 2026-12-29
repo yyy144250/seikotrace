@@ -61,3 +61,13 @@ test("scope violations, conflicts and malformed acknowledgements do not retry or
   assert.equal(exporter.stats().failed, 6);
   assert.equal(exporter.stats().retries, 0);
 });
+
+test("preserve explicit retry signals and distinguish a missing socket from an unrelated file", async () => {
+  const row = await record();
+  for (const fault of [new RetryableExportError("private"), {code:"ENOENT",syscall:"connect"},
+                       {code:"ENOENT",syscall:"open"}]) {
+    const store = createPostgresStore({async query() { throw fault; }}, scope);
+    await assert.rejects(store.append(row), e =>
+      (e instanceof RetryableExportError) === (fault.syscall !== "open") && e.message === "PostgreSQL query failed");
+  }
+});
