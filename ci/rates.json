@@ -1,0 +1,9 @@
+[
+  {
+    "provider": "openai",
+    "model": "demo-mini",
+    "input": 2,
+    "cached": 1,
+    "output": 4
+  }
+]

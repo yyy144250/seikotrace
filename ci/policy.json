@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "minPairs": 10,
+  "maxCostBps": 500,
+  "maxInputBps": 500,
+  "maxReviewBps": 500,
+  "maxCaseCostBps": 1000,
+  "caseIds": [
+    "direct-1",
+    "transitive-1",
+    "direct-2",
+    "transitive-2",
+    "direct-3",
+    "transitive-3",
+    "direct-4",
+    "transitive-4",
+    "direct-5",
+    "transitive-5"
+  ]
+}
