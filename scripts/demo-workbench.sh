@@ -11,13 +11,13 @@ case "$mode" in
   optimization)
     dir=artifacts/optimization
     rates=$dir/rates.json
-    echo '本机演示 · 费用分析 → 分段归因，前后各十次成功运行，另有一条过度裁剪的失败对照。' >&2
-    echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/cases.json。' >&2
+    echo '本机演示 · 费用分析 → 分段归因，只看前后各十次配对运行。另一次过度裁剪的失败对照见同目录 report.html。' >&2
+    echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/pairs.json。' >&2
     ;;
   *) echo "Usage: $0 [files|sqlite|optimization]" >&2; exit 2 ;;
 esac
 set -- "$dir/bundle-agent.jsonl" "$dir/langchain-agent.jsonl" "$dir/langgraph-agent.jsonl"
-if [ "$mode" = optimization ]; then set -- "$dir/runs.jsonl"; fi
+if [ "$mode" = optimization ]; then set -- "$dir/paired.jsonl"; fi
 for file in "$@" "$rates"; do
   if [ ! -f "$file" ]; then
     echo '请先运行 npm run verify:workbench 生成独立应用的演示数据。' >&2
