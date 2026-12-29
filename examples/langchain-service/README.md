@@ -66,6 +66,18 @@ npm run optimization -- --save artifacts/optimization
 
 `cases.json` 为每个 `caseId` 分别列出 `baseline`、`optimized` 和可选的 `clipped` 运行 ID。可以按同一行的 ID 在界面中手选前后运行。请将这份映射留在本机。日志 `runs.jsonl` 仅包含本次 21 条采集记录，不写入业务案例编号。
 
+### 用命令行重算
+
+```sh
+demo=artifacts/optimization
+./node_modules/.bin/seikotrace verify "$demo/runs.jsonl" --cases "$demo/cases.json" --rates "$demo/rates.json" --goal context
+./node_modules/.bin/seikotrace verify "$demo/runs.jsonl" --cases "$demo/cases.json" --rates "$demo/rates.json" --goal context --candidate clipped --json
+```
+
+默认将 `baseline` 与 `optimized` 配对。第二条命令只比较含 `clipped` 的案例。省略 `--goal` 时只验证费用与业务结果。清单须含 1 至 500 个不同的非敏感案例编号，所有列引用的运行都必须存在、唯一且来自同一应用、环境和业务操作。命令只选取清单列出的案例。
+
+可以连续列出最多 16 个非空日志，合计上限 32 MiB、10,000 条记录。清单和价格表各不超过 1 MiB。所有文件均须归当前用户所有，禁止组和其他用户访问，不接受软链接或多重硬链接。命令会完整验证输入再输出报告。业务回退是有效的验证结果，自动化检查请读取 JSON 中的 `verdict`。
+
 ## 沿着一次请求查证
 
 1. 从 `src/server.ts` 进入 `src/diagnose.ts`。每次请求创建独立的模型监听端口和一次 `tracer.run`。用 `run.langchain(model)` 记录回调，用 `run.fetch(globalThis.fetch)` 观察模型 HTTP 请求，最后根据业务结果调用 `run.setStatus`，并在 `finally` 关闭模型端口。

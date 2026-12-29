@@ -51,7 +51,12 @@ console.log("context checks passed · 21 runs · packed CLI replay matched")
 NODE
 
 # Independent optimization replay. Keep these runs separate from the original 21.
-run_local optimization -- --json --save "$work/analysis/optimization" > "$work/optimization.json"
+demo="$work/analysis/optimization"
+run_local optimization -- --json --save "$demo" > "$work/optimization.json"
+for candidate in optimized clipped; do
+  env -i PATH="$PATH" HOME="$work/home" node_modules/.bin/seikotrace verify "$demo/runs.jsonl" \
+    --cases "$demo/cases.json" --rates "$demo/rates.json" --candidate "$candidate" --goal context --json > "$work/$candidate.json"
+done
 env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" <<'NODE'
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -64,6 +69,8 @@ assert.doesNotMatch(raw,/fixture-|traceId|toolId|growthBytes|limitBytes/)
 const {metering,rates,diagnosis,verification,regression} = JSON.parse(raw)
 assert.equal(metering,"simulated")
 assert.deepEqual(rates,JSON.parse(readFileSync(path+"rates.json","utf8")))
+assert.deepEqual(verification,JSON.parse(readFileSync(root+"/optimized.json","utf8")))
+assert.deepEqual(regression,JSON.parse(readFileSync(root+"/clipped.json","utf8")))
 const cases = JSON.parse(readFileSync(path+"cases.json","utf8"))
 assert.equal(cases.length,10)
 assert.deepEqual(cases.filter(c=>c.clipped).map(c=>c.caseId),["transitive-1"])

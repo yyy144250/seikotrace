@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import { verify, verifyUsage } from "./verify-cli.js";
 import { createJournal } from "./journal.js";
 import { createContextAnalyzer, type ContextFilter } from "./aggregate.js";
 import { formatContext } from "./format-context.js";
 
 const uiUsage = "seikotrace ui [FILE ...] [--rates FILE] [--port PORT] [--demo]";
-const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]\n" + uiUsage;
+const usage = "seikotrace context FILE [--app NAME] [--environment ENV] [--operation NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--json]\n" + uiUsage + "\n" + verifyUsage;
 
 async function ui(args:string[]) {
   if (args.length === 1 && args[0] === "--help") return console.log(uiUsage);
@@ -47,6 +48,7 @@ function date(value:string) {
 }
 
 async function main(args:string[]) {
+  if (args[0] === "verify") return verify(args.slice(1));
   if (args[0] === "ui") return ui(args.slice(1));
   if (args.length === 1 && args[0] === "--help") {
     console.log(usage);

@@ -1,3 +1,4 @@
+import { parseUniqueJSON } from "./json.js";
 import { constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -34,23 +35,29 @@ async function acquire(path: string, write: boolean) {
   }
 }
 
-// A syntactically valid JSON document has one unquoted colon per object member.
-// JSON.parse collapses duplicate keys, including equivalent escape spellings.
 export function parseLocalJSON(bytes: Buffer): unknown {
-  const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
-  let members = 0;
-  const value = JSON.parse(text, (_, item) => {
-    if (item && typeof item === "object" && !Array.isArray(item)) members += Object.keys(item).length;
-    return item;
-  });
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    if (quoted && text[i] === "\\") i++;
-    else if (text[i] === '"') quoted = !quoted;
-    else if (!quoted && text[i] === ":") members--;
+  return parseUniqueJSON(new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes));
+}
+
+/** Small private JSON inputs use the same file protections as journals. */
+export async function readPrivateJSON(path:string): Promise<unknown> {
+  const snapshot = await acquire(path,false);
+  if (!snapshot) throw new Error("Missing JSON file");
+  const {file,size} = snapshot;
+  try {
+    if (size>1024*1024) throw new Error("JSON file too large");
+    const bytes = Buffer.alloc(size);
+    for (let pos=0; pos<size;) {
+      const {bytesRead} = await file.read(bytes,pos,size-pos,pos);
+      if (!bytesRead) throw new Error("Truncated JSON file");
+      pos += bytesRead;
+    }
+    return parseLocalJSON(bytes);
+  } catch {
+    throw new Error("Invalid JSON file");
+  } finally {
+    await io(()=>file.close());
   }
-  if (members !== 0) throw new Error("Duplicate JSON key");
-  return value;
 }
 
 function decode(line: Buffer, number: number): ContextRecord {
