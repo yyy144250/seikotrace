@@ -95,7 +95,7 @@ function price(u: Usage, rate: Units) {
 }
 
 // Convert once at the JSON-facing boundary, even for sums beyond MAX_SAFE_INTEGER.
-function dollars(amount: bigint): number {
+export function dollars(amount: bigint): number {
   return Number(`${amount}e-12`);
 }
 

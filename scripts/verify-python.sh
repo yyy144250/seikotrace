@@ -103,6 +103,7 @@ done
 
 if [ "${SEIKOTRACE_INTEROP:-0}" = 1 ]; then
   node scripts/verify-diagnosis.mjs "$work/$1/.venv/bin/python"
+  node scripts/verify-optimization.mjs "$work/$1/.venv/bin/python"
   node scripts/verify-interop.mjs "$work/$1/.venv/bin/python" "$work" "$@"
 fi
 mkdir -p artifacts/python

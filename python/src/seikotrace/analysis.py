@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .contract import parse_context_record
-from .cost import summarize
+from .cost import _price, _rates, summarize
 
 
 def _tool(name: str) -> dict:
@@ -145,7 +145,12 @@ def _tool_changes(before: dict, after: dict) -> list:
             row = changes.setdefault(name, dict(name=name, sentDeltaBytes=0, reviewDeltaBytes=0))
             row["sentDeltaBytes"] += sign * tool["sentBytes"]
             row["reviewDeltaBytes"] += sign * tool["reviewBytes"]
-    return sorted(changes.values(), key=lambda row: (row["reviewDeltaBytes"], row["name"]))
+    return sorted(changes.values(), key=lambda row: (row["reviewDeltaBytes"], row["name"].encode("utf-16-be")))
+
+
+def _amount(metrics, table):
+    """Reprice fully covered model totals in trillionths without rescanning spans."""
+    return sum(_price(m, table[m["provider"], m["model"]]) for m in metrics["models"])
 
 
 def compare_context(before: dict, after: dict, rates=()) -> dict:
@@ -189,7 +194,8 @@ def compare_context(before: dict, after: dict, rates=()) -> dict:
 
     sent = right["sentBytes"] - left["sentBytes"] if complete else None
     review = right["reviewBytes"] - left["reviewBytes"] if complete else None
-    cost = b["costUsd"] - a["costUsd"] if priced else None
+    table = _rates(rates)
+    cost = (_amount(b, table) - _amount(a, table)) / 10**12 if priced else None
     per_success = cost if a["ok"] and b["ok"] else None
     if regression:
         verdict = "regression"

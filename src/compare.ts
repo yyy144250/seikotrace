@@ -1,5 +1,5 @@
 import { checkedRuns } from "./cohort.js";
-import { summarize, type Metrics, type Rate, type Totals } from "./cost.js";
+import { dollars, summarize, type Metrics, type Rate, type Totals } from "./cost.js";
 import { validKey, type Model, type Run, type Span, type Status } from "./wire.js";
 
 export interface CaseRun {
@@ -70,14 +70,13 @@ function changed(a: ReturnType<typeof mix>, b: ReturnType<typeof mix>) {
 
 // An absent group contributes zero only when both sets were fully priced.
 function differences<T extends object>(before: (T & Totals)[], after: (T & Totals)[],
-  label: (row: T) => T, complete: boolean): Delta<T>[] {
+  label: (row: T) => T, amounts: Map<string,bigint>, complete: boolean): Delta<T>[] {
   const rows = new Map<string,Delta<T>>();
-  for (const [group,sign] of [[before,-1],[after,1]] as const) {
+  for (const group of [before,after]) {
     for (const row of group) {
       const identity = label(row);
       const key = JSON.stringify(identity);
-      const prior = rows.get(key)?.costDeltaUsd ?? 0;
-      const costDeltaUsd = complete && row.costUsd !== null ? prior + sign * row.costUsd : null;
+      const costDeltaUsd = complete ? dollars(amounts.get(key)!) : null;
       rows.set(key,{...identity,costDeltaUsd});
     }
   }
@@ -94,6 +93,19 @@ export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[
   const left = runs.slice(0,ids.length), right = runs.slice(ids.length);
   const first = summarize(left,rates), second = summarize(right,rates);
 
+  // Preserve trillionths until after subtraction, including model and stage deltas.
+  const models = new Map<string,bigint>(), stages = new Map<string,bigint>();
+  const measure = (run: Run, sign: bigint) => {
+    let amount = 0n;
+    const metrics = summarize([run],rates,(model,stage,charge) => {
+      amount += charge.total;
+      const m = JSON.stringify(model), s = JSON.stringify(stage);
+      models.set(m,(models.get(m) ?? 0n) + sign * charge.total);
+      stages.set(s,(stages.get(s) ?? 0n) + sign * charge.total);
+    });
+    return {metrics,amount};
+  };
+  let beforeAmount = 0n, afterAmount = 0n;
   const quality: Comparison["quality"] = {regressed:[],improved:[],unknown:[]};
   const cases: Comparison["cases"] = [];
   let complete = first.coverage === "full" && second.coverage === "full";
@@ -107,13 +119,15 @@ export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[
     const x = mix([left[i]]), y = mix([right[i]]);
     if (!x.total || !y.total) complete = false;
     if (changed(x,y)) modelChange = true;
-    const previous = summarize([left[i]],rates);
-    const current = summarize([right[i]],rates);
+    const {metrics:previous,amount:oldAmount} = measure(left[i],-1n);
+    const {metrics:current,amount:newAmount} = measure(right[i],1n);
+    beforeAmount += oldAmount;
+    afterAmount += newAmount;
     const measured = [previous,current].every(row => row.modelCalls > 0 && !row.dropped && row.metered === row.modelCalls);
     const priced = previous.coverage === "full" && current.coverage === "full";
     cases.push({caseId:id, before:old, after:next,
       inputDelta: measured ? current.input - previous.input : null,
-      costDeltaUsd: priced ? current.costUsd! - previous.costUsd! : null});
+      costDeltaUsd: priced ? dollars(newAmount - oldAmount) : null});
   });
 
   const blockers: Blocker[] = [];
@@ -123,15 +137,15 @@ export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[
   if (quality.regressed.length) blockers.push("regression");
   if (modelChange) blockers.push("model_mix_changed");
 
-  const costDeltaUsd = complete && first.costUsd !== null && second.costUsd !== null
-    ? second.costUsd - first.costUsd : null;
+  const costDeltaUsd = complete ? dollars(afterAmount - beforeAmount) : null;
   const perSuccessDeltaUsd = complete && first.perSuccessUsd !== null && second.perSuccessUsd !== null
-    ? second.perSuccessUsd - first.perSuccessUsd : null;
+    ? dollars(afterAmount * BigInt(first.ok) - beforeAmount * BigInt(second.ok)) / (first.ok * second.ok)
+    : null;
   const lower = costDeltaUsd !== null && costDeltaUsd < 0 && perSuccessDeltaUsd !== null && perSuccessDeltaUsd < 0;
   return {
     before:first, after:second, cases, quality, costDeltaUsd, perSuccessDeltaUsd,
-    models:differences<Model>(first.models,second.models,({provider,model}) => ({provider,model}),complete),
-    stages:differences<Stage>(first.stages,second.stages,({kind,name}) => ({kind,name}),complete),
+    models:differences<Model>(first.models,second.models,({provider,model}) => ({provider,model}),models,complete),
+    stages:differences<Stage>(first.stages,second.stages,({kind,name}) => ({kind,name}),stages,complete),
     blockers, savings:blockers.length ? "inconclusive" : lower ? "observed" : "not_observed"
   };
 }

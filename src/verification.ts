@@ -23,6 +23,10 @@ export function verifyOptimization(before: readonly ContextCase[], after: readon
                                    rates: readonly Rate[] = [], goal: OptimizationGoal = "cost") {
   if (goal !== "context" && goal !== "cost") throw new TypeError("Invalid optimization goal");
   if (before.length > 500 || after.length > 500) throw new RangeError("At most 500 case pairs");
+  for (const side of [before,after]) {
+    if (!Array.isArray(side) || side.some(p => !p || Object.keys(p).some(k => k !== "caseId" && k !== "record")))
+      throw new TypeError("Expected caseId and record");
+  }
   const report = compareContext(before, after, rates);
   const {business, reviewDeltaBytes, sentDeltaBytes, tools} = report;
   const a = snapshot(before,business.before,report.before), b = snapshot(after,business.after,report.after);

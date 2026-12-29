@@ -49,3 +49,17 @@ test("incomplete evidence cannot masquerade as a saving",async()=>{
   const canceled = [await pair("a",{status:"canceled"})];
   assert.ok(verifyOptimization(canceled,b,rates).blockers.includes("canceled"));
 });
+
+test("reject extra case properties and preserve small paired reductions", async()=>{
+  const a = await pair("a"), b = await pair("a");
+  assert.throws(()=>verifyOptimization([{...a,extra:true}],[b],rates),TypeError);
+  for (const {record} of [a,b]) {
+    const model = record.run.spans.find(s=>s.kind==="model");
+    model.usage = {input:record===a.record ? 2 : 1, output:1e9};
+  }
+  const result = verifyOptimization([a],[b],[{...rates[0],input:0.000001,cached:0.000001,output:1e6}]);
+  assert.equal(result.verdict,"observed");
+  assert.equal(result.deltaUsd,-1e-12);
+  assert.equal(result.perSuccessDeltaUsd,-1e-12);
+  assert.equal(result.cases[0].costDeltaUsd,-1e-12);
+});

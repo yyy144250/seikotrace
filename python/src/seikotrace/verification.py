@@ -1,6 +1,7 @@
 """Verify explicit case pairs, independently of the unpaired cost diagnosis."""
 
-from .analysis import _mix, _tool_changes, analyze_context
+from .analysis import _amount, _mix, _tool_changes, analyze_context
+from .cost import _rates
 from .contract import parse_context_record, valid_key
 
 
@@ -47,6 +48,8 @@ def verify_optimization(before, after, rates=(), goal="cost"):
     """Check one to 500 independently assigned business cases, after minus before."""
     if goal not in ("cost", "context"):
         raise ValueError("Invalid optimization goal")
+    table = _rates(rates)
+    rates = [row.copy() for row in rates]
     traces, requests = set(), set()
     left, right = _index(before, traces, requests), _index(after, traces, requests)
     if not left or left.keys() != right.keys():
@@ -65,12 +68,20 @@ def verify_optimization(before, after, rates=(), goal="cost"):
         calls_a &= ac
         calls_b &= bc
         first, second = _summary(x, ac), _summary(y, bc)
+        cost = None
+        if first["costUsd"] is not None and second["costUsd"] is not None:
+            cost = (_amount(y["metrics"], table) - _amount(x["metrics"], table)) / 10**12
         cases.append(dict(caseId=key, before=old["run"]["status"], after=new["run"]["status"],
-                          inputDelta=_delta(first, second, "input"),
-                          costDeltaUsd=_delta(first, second, "costUsd")))
+                          inputDelta=_delta(first, second, "input"), costDeltaUsd=cost))
 
     first, second = _summary(a, calls_a), _summary(b, calls_b)
-    delta, unit = _delta(first, second, "costUsd"), _delta(first, second, "perSuccessUsd")
+    delta = unit = None
+    if first["costUsd"] is not None and second["costUsd"] is not None:
+        old_amount, new_amount = _amount(a["metrics"], table), _amount(b["metrics"], table)
+        delta = (new_amount - old_amount) / 10**12
+        if first["perSuccessUsd"] is not None and second["perSuccessUsd"] is not None:
+            n, m = first["ok"], second["ok"]
+            unit = (new_amount * n - old_amount * m) / 10**12 / (n * m)
     review, sent = _delta(first, second, "reviewBytes"), _delta(first, second, "sentBytes")
     regressed = any(c["before"] == "ok" and c["after"] in ("error", "canceled") for c in cases)
     reasons = dict(incomplete_cost=not calls_a or not calls_b or any(

@@ -43,3 +43,16 @@ class VerificationTests(unittest.TestCase):
                 verify_optimization([case(1)], rows, RATES)
         with self.assertRaises(ValueError):
             verify_optimization([case(1)], [case(2)], RATES, "invalid")
+
+    def test_small_reduction_on_large_common_bill(self):
+        before, after = case(1, tokens=2), case(2, tokens=1)
+        for item in (before, after):
+            item["record"]["run"]["spans"][1]["usage"]["output"] = 10**9
+        rates = [dict(RATES[0], input=0.000001, cached=0.000001, output=10**6)]
+        result = verify_optimization([before], [after], rates)
+        self.assertEqual(result["verdict"], "observed")
+        self.assertEqual(result["deltaUsd"], -2e-12)
+        self.assertEqual(result["perSuccessDeltaUsd"], -2e-12)
+        self.assertEqual(result["cases"][0]["costDeltaUsd"], -2e-12)
+        with self.assertRaises(ValueError):
+            verify_optimization([dict(before, extra=True)], [after], rates)
