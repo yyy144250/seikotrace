@@ -8,9 +8,10 @@ from .exporter import BatchExporter, RetryableExportError
 from .journal import Journal, JournalError
 from .runtime import create_tracer
 from .spend import analyze_spend
+from .verification import verify_optimization
 
 __all__ = [
     "BatchExporter", "RetryableExportError",
     "Journal", "JournalError", "analyze_context", "analyze_spend", "compare_context", "create_tracer",
-    "diagnose_cost", "parse_context_record", "parse_run", "summarize",
+    "diagnose_cost", "parse_context_record", "parse_run", "summarize", "verify_optimization",
 ]
