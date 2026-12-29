@@ -149,3 +149,10 @@ test("context, outcomes, cache reporting and model mix individually block advice
     assert.deepEqual(d.tools,[]);
   }
 });
+
+test("reject an oversized side before materializing or reading any records",()=>{
+  const large=Array(100001);
+  Object.defineProperty(large,"0",{get(){throw new Error("read before size check");}});
+  assert.throws(()=>diagnoseCost(large,[],rates),RangeError);
+  assert.throws(()=>diagnoseCost([],large,rates),RangeError);
+});

@@ -1,6 +1,6 @@
 """Verify explicit case pairs, independently of the unpaired cost diagnosis."""
 
-from .analysis import _amount, _mix, _tool_changes, analyze_context
+from .analysis import _amount, _mix, _review_window, _tool_changes, analyze_context
 from .cost import _rates
 from .contract import parse_context_record, valid_key
 
@@ -54,7 +54,7 @@ def verify_optimization(before, after, rates=(), goal="cost"):
     left, right = _index(before, traces, requests), _index(after, traces, requests)
     if not left or left.keys() != right.keys():
         raise ValueError("Expected non-empty matching caseIds")
-    a, b = analyze_context(left.values(), rates), analyze_context(right.values(), rates)
+    a, b = _review_window(left.values(), rates), _review_window(right.values(), rates)
     if a["scope"] != b["scope"]:
         raise ValueError("Expected one application, environment and operation")
     changed = _mix(a["metrics"]) != _mix(b["metrics"])

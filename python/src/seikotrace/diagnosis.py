@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 
-from .analysis import analyze_context
+from .analysis import _review_window
 from .contract import parse_context_record
 from .cost import _price, _rates
 
@@ -33,7 +33,7 @@ class _Sample:
                 self._observe(run, record["flow"], table, requests)
                 yield record
 
-        self.context = analyze_context(checked(), rates)
+        self.context = _review_window(checked(), rates)
         self.metrics = m = self.context["metrics"]
         self.runs = m["runs"]
         self.gaps = {

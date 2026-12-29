@@ -4,6 +4,8 @@ import { FieldTotals } from "./field-totals.js";
 import { repetitionProfile, nextStep } from "./patterns.js";
 import { validKey, validName } from "./wire.js";
 
+export const MAX_CONTEXT_RUNS = 100000;
+
 export interface ContextFilter {
   app?: string;
   environment?: string;
@@ -107,7 +109,7 @@ export function createContextAnalyzer(filter: ContextFilter = {}) {
       bytes += s.sentBytes;
     }
     // Limit unique labels and IDs, failing explicitly before mutating any counters.
-    if (traces.size >= 100000 || requests.size + ids.length > 1000000 ||
+    if (traces.size >= MAX_CONTEXT_RUNS || requests.size + ids.length > 1000000 ||
         samples + (complete ? local.size : 0) > 1000000 ||
         tools.size + [...local.keys()].filter(k=>!tools.has(k)).length > 4096 ||
         !Number.isSafeInteger(totals.sentBytes + bytes) || !Number.isSafeInteger(totals.unknownMessages + gaps))

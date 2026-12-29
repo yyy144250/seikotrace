@@ -176,3 +176,26 @@ class DiagnosisTests(unittest.TestCase):
             diagnose_cost(before, sample(11), RATES * 2)
         with self.assertRaises(ValueError):
             diagnose_cost(before, [dict(sample(11)[0], prompt="forbidden")], RATES)
+
+    def test_oversize_side_fails_instead_of_reporting_a_truncated_window(self):
+        from unittest.mock import patch
+
+        def rows():
+            yield from sample(count=3)
+            self.fail("must stop consuming on overflow")
+
+        with patch("seikotrace.analysis._MAX_WINDOW_RUNS", 2):
+            with self.assertRaisesRegex(ValueError, "window too large"):
+                diagnose_cost(rows(), [], RATES)
+
+    def test_tool_cardinality_matches_the_workbench(self):
+        def records():
+            for index, row in enumerate(sample(count=17)):
+                spans = row["run"]["spans"]
+                for tool in range(241):
+                    spans.append(dict(kind="tool", name=f"name{index}_{tool}", id=f"{tool+1:016x}",
+                                      status="ok", startMs=0, durationMs=1))
+                yield row
+
+        with self.assertRaisesRegex(ValueError, "window too large"):
+            diagnose_cost([], records(), RATES)

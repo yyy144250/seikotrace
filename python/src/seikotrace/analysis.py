@@ -132,6 +132,42 @@ def analyze_context(records: Iterable[dict], rates=()) -> dict:
     return result
 
 
+# Use the browser engine's per-side limits for the new two-window APIs. Keep
+# the existing public streaming analyze_context API and its callers unchanged.
+_MAX_WINDOW_RUNS = 100_000
+
+
+def _review_window(validated, rates):
+    def bounded():
+        requests = 0
+        tools, fields = set(), set()
+        for i, record in enumerate(validated):
+            if i >= _MAX_WINDOW_RUNS:
+                raise ValueError("Context window too large")
+            for span in record["run"]["spans"]:
+                requests += int("requestId" in span)
+                if span["kind"] == "tool":
+                    tools.add(span["name"])
+            for source in record["flow"]["sources"]:
+                fields.update((source["name"], f["name"]) for f in source.get("fields", ()))
+            if requests > 1_000_000 or len(tools) > 4096 or len(fields) > 16_384:
+                raise ValueError("Context window too large")
+            yield record
+
+    result = analyze_context(bounded(), rates)
+    limit = 2**53 - 1
+    if (sum(t["eligibleRuns"] for t in result["tools"]) > 1_000_000
+            or result["sentBytes"] > limit or result["unknownMessages"] > limit):
+        raise ValueError("Context window too large")
+    for tool in result["tools"]:
+        if tool["preparedBytes"] > limit or any(
+            f[key] > limit for f in tool["fields"]
+            for key in ("compactBytes", "sentCompactBytes", "reviewCompactBytes")
+        ):
+            raise ValueError("Context window too large")
+    return result
+
+
 def _mix(metrics: dict) -> dict:
     return {(m["provider"], m["model"]): m["modelCalls"] / metrics["modelCalls"]
             for m in metrics["models"]}

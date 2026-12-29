@@ -1,4 +1,4 @@
-import { analyzeContext } from "./aggregate.js";
+import { analyzeContext, MAX_CONTEXT_RUNS } from "./aggregate.js";
 import { checkedRuns } from "./cohort.js";
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import { summarize, type Metrics, type Rate } from "./cost.js";
@@ -148,6 +148,8 @@ export function diagnoseCost(before:readonly ContextRecord[], after:readonly Con
                              rates:readonly Rate[]=[]): CostDiagnosis {
   if (!Array.isArray(before) || !Array.isArray(after) || !Array.isArray(rates))
     throw new TypeError("Expected two context arrays and a price table");
+  if (before.length > MAX_CONTEXT_RUNS || after.length > MAX_CONTEXT_RUNS)
+    throw new RangeError("Context window too large");
   const left = before.map(parseContextRecord), right = after.map(parseContextRecord);
   const runs = checkedRuns([...left,...right].map(r=>r.run));
   if (runs.some(r=>r.name!==runs[0].name)) throw new TypeError("Expected one operation");
