@@ -84,11 +84,14 @@ function validUsage(u: Usage | undefined): u is Usage {
     (u.reasoning === undefined || count(u.reasoning, u.output));
 }
 
-function price(u: Usage, rate: Units): bigint | null {
+function price(u: Usage, rate: Units) {
   if (u.input > 0 && u.cached === undefined && rate.input !== rate.cached) return null;
   const cache = u.cached ?? 0;
   // Cached input and reasoning output are subsets of the two token totals.
-  return BigInt(u.input - cache) * rate.input + BigInt(cache) * rate.cached + BigInt(u.output) * rate.output;
+  const uncached = BigInt(u.input - cache) * rate.input;
+  const cached = BigInt(cache) * rate.cached;
+  const output = BigInt(u.output) * rate.output;
+  return {uncached,cached,output,total:uncached+cached+output};
 }
 
 // Convert once at the JSON-facing boundary, even for sums beyond MAX_SAFE_INTEGER.
@@ -100,7 +103,7 @@ export function estimate(span: Span, rates: readonly Rate[]): number | null {
   const rate = indexRates(rates).get(JSON.stringify([span.provider, span.model]));
   if (span.kind !== "model" || !rate || !validUsage(span.usage)) return null;
   const amount = price(span.usage, rate);
-  return amount === null ? null : dollars(amount);
+  return amount === null ? null : dollars(amount.total);
 }
 
 function sum(a: number, b: number) {
@@ -167,7 +170,9 @@ class Groups<T extends object> {
   }
 }
 
-export function summarize(runs: readonly Run[], rates: readonly Rate[] = []): Metrics {
+// Internal observer for exact attribution before rounding to dollar amounts.
+type Observe = (model:Model, stage:Pick<Span,"kind"|"name">, charge:NonNullable<ReturnType<typeof price>>) => void;
+export function summarize(runs: readonly Run[], rates: readonly Rate[] = [], observe?: Observe): Metrics {
   const table = indexRates(rates);
   const all = new Accumulator();
   const models = new Groups<Model>();
@@ -188,9 +193,11 @@ export function summarize(runs: readonly Run[], rates: readonly Rate[] = []): Me
       const key = JSON.stringify([provider, model]);
       const rate = table.get(key);
       const usage = validUsage(span.usage) ? span.usage : undefined;
-      const amount = usage && rate ? price(usage, rate) : null;
+      const charge = usage && rate ? price(usage, rate) : null;
+      const amount = charge?.total ?? null;
       // Charge exactly one stage, even with nested steps or out-of-order spans.
       const {kind, name} = (span.parentId && parents.get(span.parentId)) || span;
+      if (charge) observe?.({provider,model},{kind,name},charge);
       all.add(span, usage, rate, amount);
       models.get(key, {provider, model}).add(span, usage, rate, amount);
       stages.get(JSON.stringify([kind, name]), {kind, name}).add(span, usage, rate, amount);
