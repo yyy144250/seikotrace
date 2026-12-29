@@ -32,6 +32,9 @@ try {
   assert.match(find(".drivers").textContent,/0\.21187/);
   assert.match(find(".lenses").textContent,/model_request/);
 
+  await upload(root,"code-file","code");
+  const field=JSON.parse(read("code.json")).entries.find(e=>e.kind==="field");
+  assert.ok(find('.tool-lead .code-point[data-kind="field"]').textContent.includes(field.file+":"+field.line));
   const diagnosis=find("#split-result").outerHTML;
 
   click("[data-page=compare]");
@@ -55,7 +58,7 @@ try {
   select("#after",clipped.clipped);
   click("#confirm");
   assert.equal(find(".result").dataset.verdict,"regression");
-  writeExample(diagnosis,success,find(".result").outerHTML);
+  writeExample(diagnosis,success,find(".result").outerHTML,await verifyGates());
   await verifyReplay();
   console.log("Workbench · recurring field, 10 imported pairs and one clipped regression verified");
 } finally {
@@ -64,15 +67,15 @@ try {
 
 // Export only the deterministic demo. Keep the intentionally broken variant in
 // the complete journal and the standalone report, outside the two time periods.
-function writeExample(diagnosis,success,regression) {
+function writeExample(diagnosis,success,regression,gates) {
   const save=(name,body)=>writeFileSync("artifacts/optimization/"+name,body,{mode:0o600});
   const paired=cases.map(({caseId,baseline,optimized})=>({caseId,baseline,optimized}));
   const ids=new Set(paired.flatMap(c=>[c.baseline,c.optimized]));
   const sample=records.filter(r=>ids.has(r.run.traceId));
   assert.equal(sample.length,20);
   assert.ok(sample[9].run.startedAt<sample[10].run.startedAt);
-  save("paired.jsonl",sample.map(r=>JSON.stringify(r)+"\n").join(""));
-  save("pairs.json",JSON.stringify(paired,null,2)+"\n");
+  assert.equal(read("paired.jsonl"),sample.map(r=>JSON.stringify(r)+"\n").join(""));
+  assert.equal(read("pairs.json"),JSON.stringify(paired,null,2)+"\n");
 
   // No live controls, external resources, credentials or run identifiers.
   const report=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -82,6 +85,8 @@ function writeExample(diagnosis,success,regression) {
     <style>${readFileSync("dist/web/styles.css","utf8")}
       .wrap {max-width:1000px} .brand {color:var(--brand)}
       .story {margin-top:10px;max-width:65em} .diagnosis {margin-top:0}
+      [data-gate]{padding:16px;margin-top:16px;border-radius:10px;background:var(--mint)}
+      [data-gate="fail"]{background:#fff2ed} [data-rule]{color:var(--bad)}
       @media print { section {break-inside:avoid} }
     </style></head><body>
     <header><div class="wrap toolbar"><b class="brand">SeikoTrace</b>
@@ -97,11 +102,15 @@ function writeExample(diagnosis,success,regression) {
     ${success}
     <div><h2>03　如果连补查也去掉呢？</h2>
       <p class="story">再跑一次间接依赖案例，复用同一案例的原始基线。费用更低，但助手找不到是谁引入了依赖，业务检查失败。这条额外对照没有混进前面的十对样本。</p></div>
-    ${regression}</main></body></html>`;
+    ${regression}
+    <section class="panel"><h2>04　CI 会拦住哪些改动？</h2>
+      <p class="story">下面依次检查按需补查、切回完整清单和过度裁剪。前两项使用同一批十对运行，最后一项只检查一个间接依赖案例。</p>
+      ${gates}</section></main></body></html>`;
   const doc=new JSDOM(report).window;
   assert.equal(doc.document.querySelector("button,input,script,link,select,[src]"),null);
   assert.equal(doc.document.querySelectorAll("[data-verdict]").length,2);
   assert.ok(records.every(r=>!report.includes(r.run.traceId)));
+  assert.equal(doc.document.querySelectorAll("[data-gate]").length,3);
   doc.close();
   save("report.html",report);
 }
@@ -118,4 +127,49 @@ async function verifyReplay() {
   assert.match(replay.querySelector(".recommend").textContent,/read_bundle.*modules/s);
   const {pairCases}=await import("../dist/web/engine.js");
   assert.equal(pairCases(demo,pairs).before.length,10);
+}
+
+// Exercise the actual local File input handlers, including re-importing a different policy.
+async function upload(host,id,name) {
+  const el=host.querySelector("#"+id);
+  const bytes=new TextEncoder().encode(read(name+".json"));
+  Object.defineProperty(el,"files",{configurable:true,value:[{size:bytes.length,arrayBuffer:async()=>bytes.buffer}]});
+  el.dispatchEvent(new window.Event("change",{bubbles:true}));
+  await new Promise(setImmediate);
+}
+
+async function verifyGates() {
+  const fragments=[];
+  for(const [name,pairs,policy] of [
+    ["approved","pairs","policy"],["overrun","reverse","policy"],["quality","cases","single-policy"]
+  ]) {
+    const host=root.cloneNode(false);
+    const view=start(host,()=>({version:1,demo:true,rates,records}));
+    await view.ready;
+    host.querySelector("[data-page=compare]").click();
+    host.querySelector("[data-mode=multiple]").click();
+    if(name==="quality") {
+      const field=host.querySelector("#candidate");
+      field.value="clipped";
+      field.dispatchEvent(new window.Event("change",{bubbles:true}));
+    }
+    await upload(host,"case-file",pairs);
+    host.querySelector("#verify").click();
+    await upload(host,"code-file","code");
+    await upload(host,"policy-file",policy);
+    const gate=host.querySelector("#gate");
+    const report=JSON.parse(read("check-"+name+".json"));
+    assert.equal(gate.dataset.gate,report.status);
+    assert.deepEqual([...gate.querySelectorAll("[data-rule]")].map(el=>el.dataset.rule),report.violations.map(v=>v.rule));
+    assert.match(host.querySelector("#locations").textContent,/src\/bundle\.ts:\d+/);
+    const panel=gate.cloneNode(true);
+    panel.removeAttribute("id");
+    panel.removeAttribute("tabindex");
+    fragments.push(panel.outerHTML);
+    if(name==="approved") {
+      await upload(host,"policy-file","single-policy");
+      assert.equal(host.querySelector("#gate").dataset.gate,"inconclusive");
+    }
+  }
+  return fragments.join("");
 }

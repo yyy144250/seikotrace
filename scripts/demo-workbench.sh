@@ -8,16 +8,22 @@ rates=$dir/demo-rates.json
 mode=${1:-files}
 case "$mode" in
   files|sqlite) ;;
-  optimization)
+  optimization|check)
     dir=artifacts/optimization
     rates=$dir/rates.json
-    echo '本机演示 · 费用分析 → 分段归因，只看前后各十次配对运行。另一次过度裁剪的失败对照见同目录 report.html。' >&2
-    echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/pairs.json。' >&2
+    if [ "$mode" = check ]; then
+      echo '完整的 21 条本机模拟数据。前后对比 → 多个案例 → 从清单配对。' >&2
+      echo '从 artifacts/optimization 选择 reverse.json，验证后导入 policy.json 和 code.json。' >&2
+    else
+      echo '本机演示 · 费用分析 → 分段归因，只看前后各十次配对运行。另一次过度裁剪的失败对照见同目录 report.html。' >&2
+      echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/pairs.json。' >&2
+    fi
     ;;
-  *) echo "Usage: $0 [files|sqlite|optimization]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [files|sqlite|optimization|check]" >&2; exit 2 ;;
 esac
 set -- "$dir/bundle-agent.jsonl" "$dir/langchain-agent.jsonl" "$dir/langgraph-agent.jsonl"
 if [ "$mode" = optimization ]; then set -- "$dir/paired.jsonl"; fi
+if [ "$mode" = check ]; then set -- "$dir/runs.jsonl"; fi
 for file in "$@" "$rates"; do
   if [ ! -f "$file" ]; then
     echo '请先运行 npm run verify:workbench 生成独立应用的演示数据。' >&2

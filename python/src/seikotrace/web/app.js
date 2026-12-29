@@ -217,7 +217,7 @@ export function start(root, read) {
     if (target[key]!==undefined) {
       delete target[key];
       draw();
-      control=doc.getElementById(control.id);
+      control=root.querySelector("#"+control.id);
       if (!control) return;
     }
     // Both file reads redraw this view. Only allow one active selection at a time.
@@ -229,7 +229,7 @@ export function start(root, read) {
     if (!root.contains(control)) return;
     target[key]=text;
     draw();
-    (root.querySelector(result) || doc.getElementById(control.id))?.focus();
+    (root.querySelector(result) || root.querySelector("#"+control.id))?.focus();
   }
   async function importPairs(control) {
     const file=control.files?.[0];

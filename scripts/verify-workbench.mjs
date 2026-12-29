@@ -1,6 +1,6 @@
 // Run in verify-workbench.sh's private directory. Only touch synthetic logs here.
 import assert from "node:assert/strict";
-import {spawn,execFileSync} from "node:child_process";
+import {spawn,spawnSync,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {connect} from "node:net";
@@ -171,3 +171,37 @@ for (const [candidate,goal] of [["optimized","verification"],["clipped","regress
   }
 }
 console.log("Paired LangChain runs · installed CLIs matched both SDK verdicts");
+
+// Run both installed commands against the same independent service artifacts.
+// Never use the demo's prior verdict as input to the check.
+for (const [name,cases,policy,candidate,status,exit] of [
+  ["approved","pairs","policy","optimized","pass",0],
+  ["overrun","reverse","policy","optimized","fail",1],
+  ["quality","cases","single-policy","clipped","fail",1],
+  ["partial","cases","policy","clipped","fail",1],
+  ["missing","pairs","single-policy","optimized","inconclusive",3],
+]) {
+  const args=["check",directory+"runs.jsonl","--cases",directory+cases+".json",
+    "--rates",directory+"rates.json","--code",directory+"code.json",
+    "--policy",directory+policy+".json","--candidate",candidate,"--json"];
+  const reports=[];
+  for (const [command,prefix] of [[python,["-I","-m","seikotrace"]],[process.execPath,["node_modules/seikotrace/dist/cli.js"]]]) {
+    const result=spawnSync(command,[...prefix,...args],{encoding:"utf8",timeout:15000});
+    assert.equal(result.status,exit,result.stderr);
+    assert.equal(result.stderr,"");
+    const report=JSON.parse(result.stdout);
+    assert.equal(report.status,status);
+    assert.ok(report.code.locations.some(x=>x.kind==="field" && x.name==="read_bundle" &&
+      x.field==="modules" && x.file==="src/bundle.ts"));
+    assert.doesNotMatch(result.stdout,/traceId|requestId|\/Users\/|\/private\/|\/home\//);
+    reports.push(report);
+  }
+  assert.deepEqual(reports[0],reports[1]);
+  const [r]=reports;
+  if (name==="overrun") assert.ok(r.violations.some(v=>v.rule==="total_cost"));
+  if (name==="quality") assert.deepEqual(r.violations,[{rule:"business",caseId:"transitive-1"}]);
+  if (name==="missing" || name==="partial") assert.ok(r.blockers.includes("case_set"));
+  if (name==="partial") continue;
+  writeFileSync(directory+"check-"+name+".json",JSON.stringify(r,null,2)+"\n",{mode:0o600});
+}
+console.log("Installed SDKs · CI outcomes, case coverage and source locations matched");
