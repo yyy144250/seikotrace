@@ -17,7 +17,7 @@ mkdir "$work/home"
 npm pack --silent --pack-destination "$work"
 uv build --wheel --python "${UV_PYTHON:-3.12}" --out-dir "$work" python
 cp examples/langchain-service/package*.json examples/postgres-agent/agent.* "$work"
-cp examples/python/langchain-agent/requirements.txt "$work"
+cp examples/python/langchain-agent/requirements.txt scripts/check-concurrent.mjs "$work"
 cd "$work"
 uv venv --no-project --python "${UV_PYTHON:-3.12}" .venv
 uv pip install --python .venv/bin/python --strict ./seikotrace-*.whl -r requirements.txt 'psycopg[binary]==3.3.11'

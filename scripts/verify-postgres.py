@@ -92,6 +92,12 @@ def main():
     assert POSTGRES_SQL.resolve().is_relative_to(Path(sys.prefix).resolve())
     assert not Path("node_modules/seikotrace").is_symlink()
     Path("rates.json").write_text('[{"provider":"demo","model":"mini","input":2,"cached":2,"output":4}]')
+    if args.load:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("check-export-recovery.py"))],
+                       check=True, timeout=60)
+        with database() as scratch:
+            subprocess.run(["node", "check-concurrent.mjs"], env=dict(os.environ, PGDATABASE=scratch),
+                           check=True, timeout=90)
     with database() as name:
         env = dict(os.environ, PGDATABASE=name)
         ids = run_agents(env, args.load)
