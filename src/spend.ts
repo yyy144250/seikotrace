@@ -83,11 +83,14 @@ export function analyzeSpend(value: unknown, query: SummaryWindow): SpendInsight
 // Surface one observable lead, never a causal explanation or projected savings.
 // Normalize calls by runs and tokens by calls so traffic alone cannot trigger these hints.
 function signal(a: Interval, b: Interval): SpendInsight["signal"] {
-  const rises = (x: number, y: number) => x > 0 && y >= 1.2 * x;
-  if (rises(a.modelCalls / a.runs, b.modelCalls / b.runs)) return "calls";
-  if (rises(a.input / a.modelCalls, b.input / b.modelCalls)) return "input";
-  if (rises(a.output / a.modelCalls, b.output / b.modelCalls)) return "output";
+  // Cross-multiply safe integer counters so an exact +20% survives division rounding.
+  const rises = (x: number, n: number, y: number, m: number) =>
+    x > 0 && 5n * BigInt(y) * BigInt(n) >= 6n * BigInt(x) * BigInt(m);
+  if (rises(a.modelCalls, a.runs, b.modelCalls, b.runs)) return "calls";
+  if (rises(a.input, a.modelCalls, b.input, b.modelCalls)) return "input";
+  if (rises(a.output, a.modelCalls, b.output, b.modelCalls)) return "output";
   if (a.cacheReports === a.modelCalls && b.cacheReports === b.modelCalls && a.input && b.input &&
-      a.cached / a.input - b.cached / b.input >= 0.1 - Number.EPSILON) return "cache";
+      (BigInt(a.cached) * BigInt(b.input) - BigInt(b.cached) * BigInt(a.input)) * 10n >=
+        BigInt(a.input) * BigInt(b.input)) return "cache";
   return null;
 }

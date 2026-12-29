@@ -1,0 +1,32 @@
+{
+  "scope": {"app":"shop","environment":"test","name":"help"},
+  "query": {"from":0,"until":1200000,"step":300000},
+  "examples": [
+    {
+      "name": "calls per run rise exactly 20 percent",
+      "buckets": [
+        {"from":0,"until":300000,"runs":11,"ok":11,"error":0,"canceled":0,"unknown":0,"modelCalls":25,"metered":25,"input":250,"output":25,"cached":0,"cacheReports":0,"priced":25,"dropped":0,"costUsd":1.375},
+        {"from":900000,"until":1200000,"runs":11,"ok":10,"error":1,"canceled":0,"unknown":0,"modelCalls":30,"metered":30,"input":300,"output":30,"cached":0,"cacheReports":0,"priced":30,"dropped":0,"costUsd":2.75}
+      ],
+      "expected": {
+        "status":"increase","reason":null,"deltaUsd":1.375,"change":1,"volumeUsd":0,"unitUsd":1.375,
+        "driver":"unit","signal":"calls","evidenceFrom":900000,
+        "before":{"from":0,"until":600000,"runs":11,"ok":11,"modelCalls":25,"metered":25,"input":250,"output":25,"cached":0,"cacheReports":0,"priced":25,"dropped":0,"costUsd":1.375,"perRunUsd":0.125},
+        "after":{"from":600000,"until":1200000,"runs":11,"ok":10,"modelCalls":30,"metered":30,"input":300,"output":30,"cached":0,"cacheReports":0,"priced":30,"dropped":0,"costUsd":2.75,"perRunUsd":0.25}
+      }
+    },
+    {
+      "name": "cache share falls exactly ten percentage points",
+      "buckets": [
+        {"from":300000,"until":600000,"runs":10,"ok":10,"error":0,"canceled":0,"unknown":0,"modelCalls":10,"metered":10,"input":100,"output":10,"cached":30,"cacheReports":10,"priced":10,"dropped":0,"costUsd":1},
+        {"from":600000,"until":900000,"runs":10,"ok":10,"error":0,"canceled":0,"unknown":0,"modelCalls":10,"metered":10,"input":100,"output":10,"cached":20,"cacheReports":10,"priced":10,"dropped":0,"costUsd":1.5}
+      ],
+      "expected": {
+        "status":"increase","reason":null,"deltaUsd":0.5,"change":0.5,"volumeUsd":0,"unitUsd":0.5,
+        "driver":"unit","signal":"cache","evidenceFrom":600000,
+        "before":{"from":0,"until":600000,"runs":10,"ok":10,"modelCalls":10,"metered":10,"input":100,"output":10,"cached":30,"cacheReports":10,"priced":10,"dropped":0,"costUsd":1,"perRunUsd":0.1},
+        "after":{"from":600000,"until":1200000,"runs":10,"ok":10,"modelCalls":10,"metered":10,"input":100,"output":10,"cached":20,"cacheReports":10,"priced":10,"dropped":0,"costUsd":1.5,"perRunUsd":0.15}
+      }
+    }
+  ]
+}

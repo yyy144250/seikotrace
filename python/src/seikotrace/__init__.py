@@ -6,9 +6,10 @@ from .cost import summarize
 from .exporter import BatchExporter, RetryableExportError
 from .journal import Journal, JournalError
 from .runtime import create_tracer
+from .spend import analyze_spend
 
 __all__ = [
     "BatchExporter", "RetryableExportError",
-    "Journal", "JournalError", "analyze_context", "compare_context", "create_tracer",
+    "Journal", "JournalError", "analyze_context", "analyze_spend", "compare_context", "create_tracer",
     "parse_context_record", "parse_run", "summarize",
 ]
