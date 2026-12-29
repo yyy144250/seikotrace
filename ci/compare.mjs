@@ -34,29 +34,45 @@ async function load(dir,revision,ids) {
 function describe(result,left,right,rates) {
   const {before:a,after:b}=result.verification;
   const status=a.ok!==a.runs && result.status==="pass"?"inconclusive":result.status;
+  const annotations=[];
+  const limits={total_cost:["总费用",result.policy.maxCostBps],
+    success_cost:["每次成功费用",result.policy.maxCostBps],
+    input:["输入 Token",result.policy.maxInputBps],review:["重复待查量",result.policy.maxReviewBps],
+    case_cost:["单案例费用",result.policy.maxCaseCostBps]};
   const lines=["## Agent 成本检查 · "+status,"",
     "本地 LangChain 模拟计量 · "+left.code.revision.slice(0,12)+" → "+right.code.revision.slice(0,12),"",
     "| 指标 | 基准 | 候选 |","| --- | ---: | ---: |",
     "| 业务成功 | "+a.ok+"/"+a.runs+" | "+b.ok+"/"+b.runs+" |"];
   for (const [key,title] of [["costUsd","估算 USD"],["perSuccessUsd","每次成功 USD"],
-    ["input","输入 Token"],["reviewBytes","重复待查字节"]]) {
+    ["modelCalls","模型调用"],["input","输入 Token"],["reviewBytes","重复待查字节"]]) {
     lines.push("| "+title+" | "+(a[key]??"未知")+" | "+(b[key]??"未知")+" |");
   }
   lines.push("");
   if (a.ok!==a.runs) lines.push("基准案例未全部成功，需先核对基准。");
   if (result.blockers.length) lines.push("证据缺口 "+result.blockers.join(", "));
-  for (const v of result.violations) lines.push("- "+v.rule+(v.caseId?" · "+v.caseId:""));
+  if (status==="pass") lines.push("案例均成功，已按基准策略核对成本与上下文用量。");
+  for (const v of result.violations) {
+    if (v.rule==="business") lines.push("- business · "+v.caseId+" · 原来成功的案例未通过，先复核业务结果");
+    else {
+      const [label,bps]=limits[v.rule];
+      lines.push("- "+v.rule+(v.caseId?" · "+v.caseId:"")+" · "+label+"增幅超过 "+bps/100+"%");
+    }
+  }
   if (status==="fail" && !result.violations.some(v=>v.rule==="business")) {
     const tools=diagnoseCost(left.records,right.records,rates).tools;
     for (const tool of tools.slice(0,3)) {
       if (!tool.field || tool.deltaBytes<=0) continue;
       const entry=right.code.locations.find(e=>e.kind==="field" && e.name===tool.name && e.field===tool.field.name);
       if (!entry) continue;
-      lines.push("", "优先排查 "+entry.name+"."+entry.field+" · 工具每次运行平均增加 "+
-        tool.deltaBytes+" 重复待查字节 · examples/langchain-service/"+entry.file+":"+entry.line);
+      // Only validated code-map identifiers, never exception text or tool output.
+      const path="examples/langchain-service/"+entry.file;
+      const note="优先排查 "+entry.name+"."+entry.field+" · 工具每次运行平均增加 "+
+        tool.deltaBytes+" 重复待查字节，检查能否按需查询。";
+      lines.push("",note+" "+path+":"+entry.line);
+      annotations.push("::warning file="+path+",line="+entry.line+",title=SeikoTrace::"+note);
     }
   }
-  return {status,text:lines.join("\n")+"\n"};
+  return {status,annotations,text:lines.join("\n")+"\n"};
 }
 
 async function compare(args) {
@@ -74,8 +90,9 @@ async function compare(args) {
 }
 
 try {
-  const {text,status}=await compare(process.argv.slice(2));
+  const {text,status,annotations}=await compare(process.argv.slice(2));
   console.log(text);
+  if (process.env.GITHUB_ACTIONS==="true") for (const line of annotations) console.log(line);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,text);
   process.exitCode={pass:0,fail:1,inconclusive:3}[status];
 } catch {

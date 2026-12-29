@@ -14,16 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22.22.2'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: sh ci/collect.sh "$RUNNER_TEMP/candidate"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: simulated-agent-${{ github.run_id }}
           if-no-files-found: error
@@ -41,17 +41,17 @@ jobs:
     timeout-minutes: 10
     steps:
       # Build and execute only the reference checkout on this runner.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.before }}
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22.22.2'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: sh ci/collect.sh "$RUNNER_TEMP/reference"
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: simulated-agent-${{ github.run_id }}
           path: ${{ runner.temp }}/incoming
