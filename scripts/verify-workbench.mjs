@@ -158,3 +158,16 @@ assert t.lost==0
 }
 await verify("wheel SQLite",python,["-I","example.py","ui",db,prices],checkStore);
 await verify("npm SQLite",process.execPath,["read.mjs",db,prices],checkStore);
+
+// The two CLIs consume identical private files, outside the source checkout.
+const directory="service/optimization/";
+const expected=JSON.parse(read(directory+"report.json"));
+for (const [candidate,goal] of [["optimized","verification"],["clipped","regression"]]) {
+  const args=["verify",directory+"runs.jsonl","--rates",directory+"rates.json",
+    "--cases",directory+"cases.json","--goal","context","--candidate",candidate,"--json"];
+  for (const [command,prefix] of [[python,["-I","-m","seikotrace"]],[process.execPath,["node_modules/seikotrace/dist/cli.js"]]]) {
+    const output=JSON.parse(execFileSync(command,[...prefix,...args],{encoding:"utf8",timeout:15000}));
+    assert.deepEqual(output,expected[goal]);
+  }
+}
+console.log("Paired LangChain runs · installed CLIs matched both SDK verdicts");

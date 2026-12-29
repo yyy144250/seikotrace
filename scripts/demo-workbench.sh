@@ -8,9 +8,16 @@ rates=$dir/demo-rates.json
 mode=${1:-files}
 case "$mode" in
   files|sqlite) ;;
-  *) echo "Usage: $0 [files|sqlite]" >&2; exit 2 ;;
+  optimization)
+    dir=artifacts/optimization
+    rates=$dir/rates.json
+    echo '本机演示 · 费用分析 → 分段归因，前后各十次成功运行，另有一条过度裁剪的失败对照。' >&2
+    echo '前后对比 → 多个案例 → 从清单配对，选择 artifacts/optimization/cases.json。' >&2
+    ;;
+  *) echo "Usage: $0 [files|sqlite|optimization]" >&2; exit 2 ;;
 esac
 set -- "$dir/bundle-agent.jsonl" "$dir/langchain-agent.jsonl" "$dir/langgraph-agent.jsonl"
+if [ "$mode" = optimization ]; then set -- "$dir/runs.jsonl"; fi
 for file in "$@" "$rates"; do
   if [ ! -f "$file" ]; then
     echo '请先运行 npm run verify:workbench 生成独立应用的演示数据。' >&2
@@ -18,7 +25,7 @@ for file in "$@" "$rates"; do
   fi
 done
 echo '仅本机模拟计量。打开完整链接，按 Ctrl+C 退出。' >&2
-if [ "$mode" = files ] && [ -f dist/cli.js ] &&
+if [ "$mode" != sqlite ] && [ -f dist/cli.js ] &&
    node -e 'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)' 2>/dev/null; then
   exec node dist/cli.js ui "$@" --rates "$rates" --demo
 fi

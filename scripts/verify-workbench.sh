@@ -27,3 +27,7 @@ SEIKOTRACE_WORKBENCH_OUT="$work" sh scripts/verify-python.sh
 mkdir -p artifacts/workbench
 install -m 600 "$work"/demo/* artifacts/workbench/
 echo 'Replay with: node dist/cli.js ui artifacts/workbench/bundle-agent.jsonl artifacts/workbench/langchain-agent.jsonl artifacts/workbench/langgraph-agent.jsonl --rates artifacts/workbench/demo-rates.json --demo'
+mkdir -p artifacts/optimization
+install -m 600 "$work"/service/optimization/* artifacts/optimization/
+node scripts/verify-optimization-dom.mjs
+echo 'Replay cost optimization with: sh scripts/demo-workbench.sh optimization'
