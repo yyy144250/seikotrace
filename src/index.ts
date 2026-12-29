@@ -24,3 +24,4 @@ export { createBatchExporter, RetryableExportError, type BatchOptions } from "./
 export { verifyOptimization, type OptimizationGoal, type OptimizationResult } from "./verification.js";
 export { diagnoseCost, type CostDiagnosis } from "./diagnosis.js";
 export { parseCodeMap, type CodeMap, type CodeEntry, type CodeKey } from "./code-map.js";
+export { locateCode, type CodeLocations } from "./locations.js";
