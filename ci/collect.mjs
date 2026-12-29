@@ -1,4 +1,5 @@
 // Copied into the separately installed demo service. Only synthetic inputs are used.
+import {createHash} from "node:crypto";
 import {writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {isDeepStrictEqual} from "node:util";
@@ -27,7 +28,11 @@ try {
       const accepted=response.status===200 && isDeepStrictEqual(data.outcome,expected[scenario]);
       if ((record.run.status==="ok")!==accepted) throw Error("Outcome mismatch in "+caseId);
       await journal.appendRecord(record);
-      labels.push({caseId,traceId:record.run.traceId});
+      // Pin the synthetic fixture contract independently of application answers.
+      // These expected objects contain only scalar fields and a path array.
+      const spec=JSON.stringify(expected[scenario],Object.keys(expected[scenario]).sort());
+      const contract=createHash("sha256").update(spec).digest("hex");
+      labels.push({caseId,traceId:record.run.traceId,contract});
       records.push(record);
     }
   }

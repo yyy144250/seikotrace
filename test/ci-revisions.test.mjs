@@ -17,7 +17,7 @@ async function collect(dir,revision,edit=()=>{}) {
     Object.assign(sample.run,scope,{traceId});
     for (const s of sample.run.spans) if (s.kind==="model")
       Object.assign(s,{provider:"openai",model:"demo-mini"});
-    labels.push({caseId,traceId});
+    labels.push({caseId,traceId,contract:"3".repeat(64)});
     records.push(sample);
   }
   const code={version:1,...scope,revision,traceIds:labels.map(l=>l.traceId),
@@ -53,6 +53,7 @@ test("compare isolated revisions against the reference policy, never a candidate
   await check(({code})=>{code.traceIds.pop();},2);
   await check(({records})=>records.push(records[0]),2);
   await check(({labels})=>labels.pop(),2);
+  await check(({labels})=>{labels[0].contract="f".repeat(64);},2);
   await check(({labels})=>{labels[1].caseId=labels[0].caseId;},2);
   await check(({code,records,labels})=>{
     code.traceIds[0]=records[0].run.traceId=labels[0].traceId="1".padStart(32,"0");

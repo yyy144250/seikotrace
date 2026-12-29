@@ -19,4 +19,8 @@ work=$(cd "$work" && pwd -P)
 sh scripts/install-service.sh "$work"
 cp ci/collect.mjs "$work/app/"
 cd "$work/app"
-env -i PATH="$PATH" HOME="$work/home" node --experimental-strip-types collect.mjs "$out" "$rev" "${2:-optimized}"
+if ! env -i PATH="$PATH" HOME="$work/home" node --experimental-strip-types collect.mjs \
+    "$out" "$rev" "${2:-optimized}" 2>"$work/collector.log"; then
+  echo 'Agent collection failed. Check service availability, outcome consistency and source markers.' >&2
+  exit 2
+fi

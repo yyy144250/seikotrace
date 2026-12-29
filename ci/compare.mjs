@@ -17,9 +17,10 @@ async function load(dir,revision,ids) {
   const labels=new Map();
   const unused=new Set(map.traceIds);
   for (const row of rows) {
-    requireMatch(Object.keys(row).length===2 && ids.includes(row.caseId) &&
+    requireMatch(Object.keys(row).length===3 && typeof row.contract==="string" &&
+      /^[a-f0-9]{64}$/.test(row.contract) && ids.includes(row.caseId) &&
       !labels.has(row.caseId) && unused.delete(row.traceId));
-    labels.set(row.caseId,row.traceId);
+    labels.set(row.caseId,row);
   }
   const records=[];
   for await (const record of createJournal(join(dir,"runs.jsonl"),{maxBytes:8388608}).read()) {
@@ -63,7 +64,11 @@ async function compare(args) {
   const [base,head,baseSHA,headSHA]=args;
   const policy=await reference("policy.json"), rates=await reference("rates.json");
   const left=await load(base,baseSHA,policy.caseIds), right=await load(head,headSHA,policy.caseIds);
-  const pairs=policy.caseIds.map(caseId=>({caseId,baseline:left.labels.get(caseId),optimized:right.labels.get(caseId)}));
+  const pairs=policy.caseIds.map(caseId=>{
+    const a=left.labels.get(caseId), b=right.labels.get(caseId);
+    requireMatch(a.contract===b.contract);
+    return {caseId,baseline:a.traceId,optimized:b.traceId};
+  });
   const {before,after}=pairCases([...left.records,...right.records],pairs);
   return describe(checkRegression(before,after,rates,policy),left,right,rates);
 }
@@ -74,6 +79,6 @@ try {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,text);
   process.exitCode={pass:0,fail:1,inconclusive:3}[status];
 } catch {
-  console.error("无法完成检查。请核对两个版本、案例集合、独立运行记录、代码映射与文件权限。");
+  console.error("无法完成检查。请核对两个版本、案例集合与预期、独立运行记录、代码映射与文件权限。");
   process.exitCode=2;
 }
