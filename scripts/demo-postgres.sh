@@ -11,8 +11,8 @@ if [ "${1:-}" = --apple-silicon ]; then
     shift
 fi
 case "${1:-}" in
-    ""|--check|--million|--benchmark) ;;
-    *) echo 'Usage: demo-postgres.sh [--apple-silicon] [--check|--million|--benchmark]' >&2; exit 2;;
+    ""|--check|--load|--million|--benchmark) ;;
+    *) echo 'Usage: demo-postgres.sh [--apple-silicon] [--check|--load|--million|--benchmark]' >&2; exit 2;;
 esac
 [ "$#" -le 1 ] || exit 2
 # A short socket name avoids the macOS sun_path limit. Never reuse PGDATA.
@@ -52,5 +52,6 @@ case "${1:-}" in
         PYTHONPATH="$PWD/python/src" "$work/env/bin/python" -sB scripts/bench_postgres.py "$@"
         ;;
     --check) sh scripts/verify-postgres.sh ;;
+    --load) sh scripts/verify-postgres.sh --load ;;
     *) sh scripts/verify-postgres.sh --ui ;;
 esac

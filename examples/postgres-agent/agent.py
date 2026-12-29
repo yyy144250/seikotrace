@@ -11,8 +11,11 @@ three traces. Model decisions, token counts and prices are simulated.
 import json
 import os
 import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from pathlib import Path
-from time import time_ns
+from time import monotonic, time_ns
 
 import httpx
 import psycopg
@@ -23,7 +26,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langsmith import tracing_context
 
-from seikotrace import create_tracer
+from seikotrace import BatchExporter, create_tracer
 from seikotrace.postgres import PostgresStore
 
 
@@ -123,6 +126,45 @@ def totals(store, window):
     return counts
 
 
+def load():
+    store = demo_store()
+    active = peak = batches = 0
+    lock = Lock()
+
+    def write(rows):
+        nonlocal batches
+        batches += 1
+        return store.append_many(rows)
+
+    exporter = BatchExporter(write, batch_size=16, interval_ms=200)
+    tracer = create_tracer(app="support", environment="demo", on_run_end=exporter.on_run_end)
+
+    def invoke(_):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            with tracing_context(enabled=False):
+                return answer(tracer, "refund")["run"]["traceId"]
+        finally:
+            with lock:
+                active -= 1
+
+    start = monotonic()
+    try:
+        with ThreadPoolExecutor(max_workers=16) as workers:
+            ids = list(workers.map(invoke, range(128)))
+    finally:
+        if not exporter.close(30_000):
+            raise RuntimeError("Agent export timed out")
+    stats = exporter.stats()
+    if tracer.lost or stats["delivered"] != 128 or batches >= len(ids) or peak < 2:
+        raise RuntimeError("Expected concurrent, batched exports")
+    print(json.dumps(dict(agent="python", peak=peak, batches=batches, ids=ids, stats=stats,
+                          elapsedMs=round((monotonic() - start) * 1000))))
+
+
 def main():
     store = demo_store()
     tracer = create_tracer(app="support", environment="demo", on_run_end=store.append)
@@ -153,4 +195,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    load() if sys.argv[1:] == ["--load"] else main()

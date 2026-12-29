@@ -7,7 +7,7 @@ import {join} from "node:path";
 import type {BaseMessage} from "@langchain/core/messages";
 import type {ChatResult} from "@langchain/core/outputs";
 import pg from "pg";
-import {contextRecord, createTracer} from "seikotrace";
+import {contextRecord, createTracer, createBatchExporter} from "seikotrace";
 import {createPostgresStore} from "seikotrace/postgres";
 import {z} from "zod";
 import {startWorkbench} from "seikotrace/ui";
@@ -95,14 +95,8 @@ function supportAgent(url: string, send: typeof fetch) {
   return createAgent({model:new LocalModel({disableStreaming:true}), tools:[lookup]});
 }
 
-async function verify(pool: pg.Pool, url: string) {
-  const store = createPostgresStore(pool, scope);
-  const tracer = createTracer({app:scope.app, environment:scope.environment, rates, onRunEnd:store.onRunEnd});
-  const now = Date.now();
-  const window = {from:now - 3600000, until:now + 60000, step:300000, rates};
-  const before = await store.summary(window);
-
-  const {value,report} = await tracer.run(scope.name, async run => {
+function invoke(tracer:ReturnType<typeof createTracer>, url:string) {
+  return tracer.run(scope.name, async run => {
     const agent = supportAgent(url, run.fetch(fetch));
     const result = await agent.invoke({messages:[{role:"user", content:"Where is order A17?"}]},
       {callbacks:[run.langchain(model)]});
@@ -110,6 +104,53 @@ async function verify(pool: pg.Pool, url: string) {
     run.setStatus(answer === "Order status: shipped" ? "ok" : "error");
     return answer;
   });
+}
+
+// Real Agent, tool and loopback requests. Only the model and metering are fixtures.
+async function load(pool: pg.Pool, url: string) {
+  const store = createPostgresStore(pool, scope);
+  let batches = 0;
+  const exporter = createBatchExporter(async rows => {
+    batches++;
+    return store.appendMany(rows);
+  }, {batchSize:32,intervalMs:200});
+  const tracer = createTracer({app:scope.app, environment:scope.environment, onRunEnd:exporter.onRunEnd});
+  const ids:string[] = [];
+  let active = 0, peak = 0;
+  const started = performance.now();
+  try {
+    for (let wave=0; wave<4; wave++) {
+      await Promise.all(Array.from({length:128},async () => {
+        peak = Math.max(peak,++active);
+        try {
+          const {value, report} = await invoke(tracer,url);
+          assert.equal(value,"Order status: shipped");
+          assert.equal(report.metrics.toolCalls,1);
+          assert.equal(report.flow.sources[0]?.sentCopies,1);
+          assert.equal(report.flow.transport?.attempts,2);
+          ids.push(report.run.traceId);
+        } finally { active--; }
+      }));
+    }
+    assert.deepEqual(await tracer.flush(),{lost:0});
+  } finally {
+    assert.equal(await exporter.close(30000),true);
+  }
+  const stats = exporter.stats();
+  assert.equal(stats.delivered,512);
+  assert.equal(peak,128);
+  assert.ok(batches < ids.length);
+  console.log(JSON.stringify({agent:"typescript",peak,batches,ids,stats,elapsedMs:Math.round(performance.now()-started)}));
+}
+
+async function verify(pool: pg.Pool, url: string) {
+  const store = createPostgresStore(pool, scope);
+  const tracer = createTracer({app:scope.app, environment:scope.environment, rates, onRunEnd:store.onRunEnd});
+  const now = Date.now();
+  const window = {from:now - 3600000, until:now + 60000, step:300000, rates};
+  const before = await store.summary(window);
+
+  const {value,report} = await invoke(tracer,url);
   assert.deepEqual(await tracer.flush(), {lost:0});
   assert.equal(value,"Order status: shipped");
   assert.equal(report.metrics.toolCalls,1);
@@ -155,7 +196,7 @@ async function main() {
   const pool = await testPool();
   try {
     const {server,url} = await simulator();
-    try { await verify(pool,url); }
+    try { await (process.argv[2] === "--load" ? load : verify)(pool,url); }
     finally { server.close(); }
   } finally { await pool.end(); }
 }
