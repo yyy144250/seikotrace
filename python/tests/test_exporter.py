@@ -142,3 +142,18 @@ class ExporterTests(unittest.TestCase):
         self.assertCountEqual([row["run"]["traceId"] for row in received],
                               [f"{i:032x}" for i in range(1, 101)])
         self.assertEqual(exporter.stats()["pending"], 0)
+
+    def test_inherited_exporter_never_enqueues_on_a_missing_worker(self):
+        exporter = self.exporter(Mock(return_value=1))
+        tracer = create_tracer(app="demo", on_run_end=exporter.on_run_end)
+        with patch("os.getpid", return_value=-1):
+            for method in (exporter.stats, exporter.flush, exporter.close, lambda: exporter.submit(record())):
+                with self.assertRaisesRegex(RuntimeError, "after fork"):
+                    method()
+            with tracer.run("inspect") as run:
+                run.set_status("ok")
+            self.assertEqual(tracer.lost, 1)
+        self.assertEqual(exporter.stats()["accepted"], 0)
+        self.assertTrue(exporter.submit(record()))
+        self.assertTrue(exporter.close())
+        self.assertEqual(exporter.stats()["delivered"], 1)

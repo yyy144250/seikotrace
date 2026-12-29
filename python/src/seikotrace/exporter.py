@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections import deque
 from collections.abc import Callable
 from inspect import isawaitable, iscoroutine, iscoroutinefunction
@@ -57,6 +58,7 @@ class BatchExporter:
         self._interval = _bound(interval_ms, 1, 60000) / 1000
         self._max_retries = _bound(max_retries, 0, 10)
         self._retry_ms = _bound(retry_ms, 1, 60000)
+        self._pid = os.getpid()
         self._condition = Condition()
         self._queue: deque[tuple[bytes, float]] = deque()
         self._closed = False
@@ -66,8 +68,15 @@ class BatchExporter:
                             in_flight=0, timeouts=0)
         Thread(target=self._work, name="seikotrace-export", daemon=True).start()
 
+    def _check_owner(self) -> None:
+        # Check before even acquiring the condition. The thread owning an
+        # inherited lock may no longer exist, and drivers cannot be reused.
+        if os.getpid() != self._pid:
+            raise RuntimeError("Create a new exporter and connection pool after fork")
+
     def stats(self) -> dict[str, int]:
         """Pending counts include records in flight and waiting for retry."""
+        self._check_owner()
         with self._condition:
             return self._counts.copy()
 
@@ -77,6 +86,7 @@ class BatchExporter:
 
     def submit(self, record: dict) -> bool:
         """Snapshot a record without waiting for sink I/O or queue capacity."""
+        self._check_owner()
         try:
             data = json.dumps(parse_context_record(record), ensure_ascii=False,
                               separators=(",", ":"), allow_nan=False).encode()
@@ -113,6 +123,7 @@ class BatchExporter:
         return self._counts["accepted"] - self._counts["pending"]
 
     def _drain(self, timeout_ms: int, close: bool) -> bool:
+        self._check_owner()
         timeout = _bound(timeout_ms, 0, 2**31 - 1) / 1000
         with self._condition:
             if close:

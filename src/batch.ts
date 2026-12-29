@@ -5,6 +5,9 @@ import type {Report} from "./tracer.js";
 
 const MiB = 1024 * 1024;
 const hooks = new WeakSet<Function>();
+// Load the SDK at service startup. Neither the first lazy exporter creation nor
+// a later submit should attach that request's context to the shared writer.
+const schedule = AsyncLocalStorage.bind((wake: () => void) => wake());
 
 /** Only our own synchronous, snapshotting hooks can bypass the async callback limit. */
 export function isBatchHook(hook: Function) { return hooks.has(hook); }
@@ -52,8 +55,6 @@ export function createBatchExporter(appendMany: Write, {
   const queue: Entry[] = [];
   const totals = {accepted:0, delivered:0, archived:0, failed:0, overflow:0, invalid:0, rejectedClosed:0, retries:0, timeouts:0};
   const waiters = new Set<() => void>();
-  // Schedule work outside callers' request-local async contexts.
-  const schedule = AsyncLocalStorage.bind(wake);
   let pendingBytes = 0, inFlight = 0, flushThrough = 0;
   let closed = false, scheduled = false;
   let timer: NodeJS.Timeout | undefined;
@@ -75,7 +76,7 @@ export function createBatchExporter(appendMany: Write, {
     queue.push({json, bytes, due:performance.now() + intervalMs});
     totals.accepted++;
     pendingBytes += bytes;
-    schedule();
+    schedule(wake);
     return true;
   }
 
@@ -157,7 +158,7 @@ export function createBatchExporter(appendMany: Write, {
     const target = totals.accepted;
     if (settled() >= target) return Promise.resolve(true);
     flushThrough = target;
-    schedule();
+    schedule(wake);
     if (!timeoutMs) { totals.timeouts++; return Promise.resolve(false); }
     return new Promise(resolve => {
       function notify() {

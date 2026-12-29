@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from "node:async_hooks";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {setImmediate as tick} from "node:timers/promises";
@@ -143,4 +144,15 @@ test("invalid options fail before accepting work or closing", async () => {
   assert.throws(() => exporter.close(-1), TypeError);
   assert.equal(exporter.submit(await record()), true);
   await exporter.close();
+});
+
+test("a lazy singleton exporter does not retain the first request context", async () => {
+  const requests = new AsyncLocalStorage(), observed = [];
+  const exporter = requests.run("first", () => createBatchExporter(async () => {
+    observed.push(requests.getStore());
+  }, {batchSize:1}));
+  const data = await record();
+  for (const id of ["second","third"]) requests.run(id, () => exporter.submit(data));
+  assert.ok(await exporter.close());
+  assert.deepEqual(observed,[undefined,undefined]);
 });
