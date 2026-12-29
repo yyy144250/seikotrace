@@ -1,5 +1,5 @@
 import {detailRange, snapshot, report, windowed, windows} from "./model.js";
-import {bucketSnapshot, rollup, smallerRanges} from "./rollup.js";
+import {bucketSnapshot, rollup, smallerRanges, loadDiagnosis} from "./rollup.js";
 import {trends, narrow} from "./trends.js";
 import {overview} from "./overview.js";
 import {runs} from "./runs.js";
@@ -42,8 +42,8 @@ export function start(root, read) {
   const state={page:"overview",scope:null,days:0,series:"tokens",trend:"runs",dimension:"models",...defaults()};
   let db, updated, error="", busy=false, sourceWindow;
   // Keep the original summary and its timestamp while inspecting a fixed interval.
-  let summary, summaryUpdated, interval, origin, retries=[];
-  const inspecting=()=>interval || retries.length || state.detail || state.page==="compare" ||
+  let diagnosis, summary, summaryUpdated, interval, origin, retries=[];
+  const inspecting=()=>diagnosis || interval || retries.length || state.detail || state.page==="compare" ||
     state.page==="cost" && state.dimension==="split";
   const paused=()=>inspecting() || doc.hidden || doc.activeElement?.matches("input,select,summary,[data-bucket]") ||
     root.querySelector("details[open]") || win.getSelection()?.type==="Range";
@@ -85,7 +85,7 @@ export function start(root, read) {
       ${source?html`<div class="caption">${kind} · 按开始时间 · ${timestamp(source.from)} 至 ${timestamp(source.until)}</div>`:""}
       ${interval?html`<div class="caption">明细已重新查询，补录数据或价格变动可能影响结果。</div>`:""}
       </div>${range()}</div>
-      ${summary && !db?trends(summary,state.trend,busy):db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
+      ${summary && !db?trends(summary,state.trend,busy,diagnosis):db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
   }
   function draw() {
     let view;
@@ -122,6 +122,7 @@ export function start(root, read) {
     } else if (summary || (!db && data?.version===2)) {
       const next=rollup(data,requested);
       if (summary && (summary.scope!==next.scope || summary.demo!==next.demo)) throw Error("source");
+      diagnosis=undefined;
       summary=next;
       sourceWindow=next.source.window;
       Object.assign(state,{page:"trends",scope:next.scope});
@@ -143,9 +144,33 @@ export function start(root, read) {
     error="";
     retries=[];
   }
+  async function toggleDiagnosis() {
+    if (busy) return;
+    if (diagnosis) {
+      diagnosis=undefined;
+      draw();
+      root.querySelector("#drivers")?.focus();
+      return;
+    }
+    busy=true;
+    draw();
+    try {
+      diagnosis=await loadDiagnosis(read,summary);
+    } catch(e) {
+      const message=e.message==="stale"?"明细与汇总或两段价格表不一致。请刷新趋势后重新分析。":
+        e.message==="limit"?errors.capacity:e instanceof RangeError?errors.overflow:
+        Object.hasOwn(errors,e.message)?errors[e.message]:errors.source;
+      diagnosis={error:message};
+    } finally {
+      busy=false;
+      draw();
+      root.querySelector("#cost-diagnosis")?.focus();
+    }
+  }
   async function refresh(auto=false,requested=interval || sourceWindow) {
     if (busy || auto && paused()) return;
     const opening=detailRange(requested) && requested!==interval;
+    if (summary && !detailRange(requested)) diagnosis=undefined;
     busy=true;
     if (!auto && (!db || opening || requested!==sourceWindow && !interval)) draw();
     else root.querySelector("#refresh").disabled=true;
@@ -222,6 +247,7 @@ export function start(root, read) {
   root.addEventListener("click",e=>{
     const el=e.target.closest("button") || e.target.closest("tr[data-run]");
     if(!el || el.disabled) return;
+    if(el.id==="drivers") return toggleDiagnosis();
     if(el.id==="refresh") return refresh();
     if(el.dataset.window) return refresh(false,el.dataset.window);
     if (el.dataset.bucket && !busy) {

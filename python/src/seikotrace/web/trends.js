@@ -1,3 +1,5 @@
+import {diagnosisLimit} from "./rollup.js";
+import {diagnosisPanel} from "./diagnosis.js";
 import {html, icon, stat, number, usd, timestamp, empty, options} from "./ui.js";
 
 const measures={
@@ -65,7 +67,7 @@ function comparison({before,after,deltaUsd,volumeUsd,unitUsd}) {
   </table>`;
 }
 
-function insightPanel({insight,periods},busy) {
+function insightPanel({insight,periods},busy,diagnosis) {
   const {status,reason,before,after,change,driver,evidenceFrom}=insight;
   const index=periods.findIndex(p=>p.from===evidenceFrom && p.metrics);
   const label={increase:"费用上涨",decrease:"费用下降",stable:"费用平稳"}[status];
@@ -93,9 +95,14 @@ function insightPanel({insight,periods},busy) {
         <p>每次运行费用 = 估算费用 ÷ 业务运行次数，包含失败。运行量的影响按前段均价计算，均价变化的影响按后段运行次数计算。</p>
       </details>
       ${index<0?"":html`<div class="actions">
-        <small>${timeRange(periods[index])}</small>
+        ${reason?"":diagnosisLimit(insight)?html`<small>${diagnosisLimit(insight)}</small>`:
+          html`<button class="btn" id="drivers" aria-expanded="${!!diagnosis}" ${busy?"disabled":""}>${diagnosis?"收起归因":"分析费用变化"}</button>`}
         <button class="link" id="cost-evidence" data-bucket="${index}" aria-label="${focus} · ${timeRange(periods[index])}" ${busy?"disabled":""}>${focus} ${icon("next")}</button>
       </div>`}
+    </div>`:""}
+    ${diagnosis?html`<div id="cost-diagnosis" tabindex="-1">
+      ${diagnosis.error?html`<p role="alert">${diagnosis.error}</p>`:diagnosisPanel(diagnosis)}
+      <small>收起后可重新读取两段明细。</small>
     </div>`:""}
   </section>`;
 }
@@ -153,7 +160,7 @@ function ledger(periods,busy) {
   </section>`;
 }
 
-export function trends(summary,key,busy) {
+export function trends(summary,key,busy,diagnosis) {
   const b=summary.totals;
   if (!b.runs) return empty("当前范围没有运行","扩大查询时间范围，或稍后刷新。");
   return html`<div class="stats panel trend-stats">
@@ -164,7 +171,7 @@ export function trends(summary,key,busy) {
     ${stat("cost",partial(b,b.priced)?"已计价部分":"估算费用",money(b.costUsd),b.priced?`已计价 ${number(b.priced)} / ${number(b.modelCalls)} 次调用`:"未计价")}
   </div>
   ${b.dropped?html`<div class="notice">有 ${number(b.dropped)} 个步骤未记录，调用、用量与费用可能不完整。</div>`:""}
-  ${insightPanel(summary,busy)}
+  ${insightPanel(summary,busy,diagnosis)}
   ${chart(summary,key,busy)}
   ${ledger(summary.periods,busy)}`;
 }

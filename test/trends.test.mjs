@@ -279,3 +279,51 @@ test("large partial totals fit a compact headline without rounding away tiny cos
   assert.match(find(".stats").textContent,/\$1,404\.77/);
   assert.match(find(".history").textContent,/\$0\.000000000001/);
 });
+
+function diagnosisSource(change=()=>{}) {
+  const metrics={modelCalls:40,metered:40,priced:40,cacheReports:40,
+    input:4400,output:440,cached:800,costUsd:0.00976};
+  return q=>{
+    if (!q || q==="24h") return paired(metrics,metrics);
+    const records=Array.from({length:20},(_,i)=>{
+      const item=structuredClone(record);
+      item.run.traceId=(q.from+i).toString(16).padStart(32,"0");
+      item.run.startedAt=q.from<from?from-hour+i:from+i;
+      return item;
+    });
+    const data={...details(q,records),rates:[{provider:"demo",model:"mini",input:2,cached:1,output:4}]};
+    change(data,q);
+    return data;
+  };
+}
+
+test("on-demand cost attribution reads exactly two fixed ranges and drops stale results on refresh",async t=>{
+  const {find,click,calls,window}=await mount(t,diagnosisSource());
+  assert.deepEqual(calls,[undefined]);
+  await click("#drivers");
+  assert.deepEqual(calls.slice(1),[{from:from-12*hour,until:from},{from,until:from+12*hour}]);
+  assert.equal(window.document.activeElement.id,"cost-diagnosis");
+  assert.match(find("#cost-diagnosis").textContent,/总费用持平/);
+  assert.equal(find("#drivers").getAttribute("aria-expanded"),"true");
+  await click("#drivers");
+  assert.equal(window.document.activeElement.id,"drivers");
+  await click("#drivers");
+  await click("#refresh");
+  assert.equal(find("#cost-diagnosis"),null);
+});
+
+test("changed prices, late arrivals, detail errors and shifted buckets cannot explain an old chart",async t=>{
+  for (const change of [
+    d=>d.records.pop(),
+    d=>d.records[0].run.startedAt-=hour,
+    d=>d.records[1].run.spans[2].usage.input++,
+    (d,q)=>{if(q.from===from)d.rates.push({...d.rates[0],model:"unused"});},
+    ()=>{throw Error("limit");},
+  ]) {
+    const {find,click}=await mount(t,diagnosisSource(change));
+    await click("#drivers");
+    assert.match(find("#cost-diagnosis [role=alert]").textContent,/不一致|缩短时间/);
+    assert.equal(find(".diagnosis"),null);
+    assert.ok(find(".insight table"));
+  }
+});
