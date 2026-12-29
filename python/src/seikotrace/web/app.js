@@ -15,8 +15,9 @@ const pages = {
   compare:["前后对比",compare],
 };
 const trendPage=["运行趋势",trends];
+const selection=()=>({before:"",after:"",confirmed:false});
 const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:"",
-  before:"",after:"",confirmed:false});
+  ...selection(),multiple:false,pairs:[],goal:"cost"});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -124,11 +125,14 @@ export function start(root, read) {
     } else {
       const next=snapshot(data,requested);
       if (next.source && state.scope && !next.groups.has(state.scope)) next.groups.set(state.scope,[]);
-      if (requested!==sourceWindow) state.index=0;
+      if (requested!==sourceWindow) Object.assign(state,selection(),{index:0});
       db=next;
       sourceWindow=next.source?.window;
       if (!db.groups.has(state.scope)) Object.assign(state,defaults(),{scope:db.groups.keys().next().value});
     }
+    // A refreshed trace ID can now identify different measurements.
+    if (state.multiple) Object.assign(state,selection());
+    state.pairs=[];
     state.confirmed=false;
     updated=Date.now();
     if (summary && !interval) summaryUpdated=updated;
@@ -204,7 +208,7 @@ export function start(root, read) {
   });
   root.addEventListener("click",e=>{
     const el=e.target.closest("button") || e.target.closest("tr[data-run]");
-    if(!el) return;
+    if(!el || el.disabled) return;
     if(el.id==="refresh") return refresh();
     if(el.dataset.window) return refresh(false,el.dataset.window);
     if (el.dataset.bucket && !busy) {
@@ -246,10 +250,35 @@ export function start(root, read) {
       root.querySelector("#back")?.focus();
       return;
     }
-    const {page,days,series,index,trend}=el.dataset;
+    const {page,days,series,index,trend,mode,removePair,goal}=el.dataset;
+    let focus;
+    if ((mode || goal || days) && el.getAttribute("aria-pressed")==="true") return;
     if (page) {state.page=page;state.detail=null;}
-    else if (days) {state.days=Number(days);state.index=0;state.confirmed=false;}
-    else if (el.id==="confirm") state.confirmed=true;
+    else if (days) Object.assign(state,selection(),{days:Number(days),index:0,pairs:[]});
+    else if (mode) {
+      state.multiple=mode==="multiple";
+      state.confirmed=false;
+      focus="[data-mode][aria-pressed=true]";
+    }
+    else if (el.id==="add-pair" || el.id==="clear-pair") {
+      if (el.id==="add-pair") state.pairs.push({before:state.before,after:state.after});
+      Object.assign(state,selection());
+      focus="#before";
+    }
+    else if (removePair!==undefined) {
+      state.pairs.splice(Number(removePair),1);
+      state.confirmed=false;
+      focus="#before";
+    }
+    else if (goal) {
+      state.goal=goal;
+      state.confirmed=false;
+      focus="[data-goal][aria-pressed=true]";
+    }
+    else if (el.id==="confirm" || el.id==="verify") {
+      state.confirmed=true;
+      if (el.id==="verify") focus="#verification";
+    }
     else if (el.dataset.side && state.detail) {
       state[el.dataset.side]=state.detail;
       Object.assign(state,{detail:null,page:"compare",confirmed:false});
@@ -264,6 +293,7 @@ export function start(root, read) {
       if(win.scrollY) win.scrollTo(0,0);
       root.querySelector("nav [aria-current=page]").focus({preventScroll:true});
     }
+    else if (focus) root.querySelector(focus)?.focus();
     else if (days) root.querySelector(".range [aria-pressed=true]")?.focus({preventScroll:true});
     else if (series || trend || el.dataset.dimension) root.querySelector("section .segment [aria-pressed=true]")?.focus({preventScroll:true});
   });
