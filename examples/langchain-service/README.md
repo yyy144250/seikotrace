@@ -61,7 +61,7 @@ npm run optimization -- --save artifacts/optimization
 `src/optimization.ts` 先运行 10 次按需补查，再运行 10 次全量清单，最后运行一次过度裁剪。前两组都包括直接和间接依赖各五次。业务断言逐次核对依赖、引入路径和超出预算的字节数。打开 `artifacts/optimization/report.json` 可以从三个角度查看这批模拟数据。
 
 1. `diagnosis` 调用 `diagnoseCost` 模拟切回全量清单时的费用上涨。运行量没变，单次平均多花 0.021187 美元。普通输入费用上升，输出费用部分抵消了升幅。检查 `read_bundle.modules` 的跨轮重复。工具字节只能帮助定位，不能直接折算成美元。
-2. `verification` 按业务案例编号配对，调用 `verifyOptimization` 检查从全量清单改为按需补查的结果。两组都成功 10 次，总费用从 0.22696 降到 0.01509 美元，重复字节从 190,600 降到 1,195。结论限于这批固定样例。
+2. `verification` 按业务案例编号配对，取自 `checkRegression` 返回的同名字段，展示从全量清单改为按需补查的结果。两组都成功 10 次，总费用从 0.22696 降到 0.01509 美元，重复字节从 190,600 降到 1,195。结论限于这批固定样例。
 3. `regression` 单独对照 `transitive-1`。过度裁剪后费用虽然更低，业务却无法追溯间接依赖，返回 422。
 
 `cases.json` 为每个 `caseId` 分别列出 `baseline`、`optimized` 和可选的 `clipped` 运行 ID。可以按同一行的 ID 在界面中手选前后运行。请将这份映射留在本机。日志 `runs.jsonl` 仅包含本次 21 条采集记录，不写入业务案例编号。
@@ -82,6 +82,18 @@ for await (const record of createJournal(dir + "runs.jsonl").read()) records.pus
 console.log(locateCode(records, readFileSync(dir + "code.json", "utf8")));
 NODE
 ```
+
+### 在 CI 中检查费用和业务回退
+
+`src/optimization.ts` 在运行前约定 10 个业务案例，把规则保存到 `policy.json`。总费用、每次成功成本、输入 Token 和重复字节的涨幅上限都是 500 个基点（5%），单个案例的费用涨幅上限是 1,000 个基点（10%）。涨幅恰好等于上限时通过。用 `checkRegression(before, after, rates, policy)` 重算，查看 `status` 和 `violations`。样本缺失时不能把 `inconclusive` 当作通过。
+
+| 本地模拟 | 日志和案例清单 | 策略 | 预期结果 |
+| --- | --- | --- | --- |
+| 全量改为按需补查 | `paired.jsonl` 与 `pairs.json` | `policy.json` | `pass` |
+| 对调前后两列，切回全量 | `paired.jsonl` 与 `reverse.json` | `policy.json` | `fail`，总费用等指标超限 |
+| 仅对照过度裁剪的 `clipped` 列 | `runs.jsonl` 与 `cases.json` | `single-policy.json` | `fail`，`transitive-1` 由成功变为失败 |
+
+`paired.jsonl` 只保留前两组的 20 条运行记录。最后一组使用完整日志和专用单例策略，避免将过度裁剪混入 10 对成功样本。
 
 ### 用命令行重算
 

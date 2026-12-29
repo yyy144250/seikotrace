@@ -62,7 +62,7 @@ done
 env -i PATH="$PATH" HOME="$work/home" node --input-type=module - "$work" "$revision" <<'NODE'
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {createJournal,diagnoseCost,locateCode,verifyOptimization} from "seikotrace"
+import {checkRegression,createJournal,diagnoseCost,locateCode,verifyOptimization} from "seikotrace"
 const root = process.argv[2]
 const path = root+"/analysis/optimization/"
 const raw = readFileSync(path+"report.json","utf8")
@@ -108,6 +108,29 @@ assert.deepEqual(regression,verifyOptimization(baseline.filter(c=>c.caseId===cli
 assert.deepEqual([verification.before.ok,verification.after.ok,regression.after.ok],[10,10,0])
 assert.deepEqual([diagnosis.volumeUsd,diagnosis.unitUsd],[0,0.21187])
 assert.equal(diagnosis.tools[0].field.reviewCompactBytes,190480)
+// Reproduce the workbench's paired export before any UI script can overwrite it.
+const read = file=>readFileSync(path+file,"utf8")
+const pairs = cases.map(({caseId,baseline,optimized})=>({caseId,baseline,optimized}))
+const ids = new Set(pairs.flatMap(c=>[c.baseline,c.optimized]))
+const sample = read("runs.jsonl").trimEnd().split("\n").map(line=>JSON.parse(line)).filter(r=>ids.has(r.run.traceId))
+assert.equal(sample.length,20)
+assert.equal(read("paired.jsonl"),sample.map(r=>JSON.stringify(r)+"\n").join(""))
+assert.equal(read("pairs.json"),JSON.stringify(pairs,null,2)+"\n")
+assert.deepEqual(JSON.parse(read("reverse.json")),pairs.map(({caseId,baseline,optimized})=>({
+  caseId,baseline:optimized,optimized:baseline,
+})))
+const policy = JSON.parse(read("policy.json")), singlePolicy = JSON.parse(read("single-policy.json"))
+assert.deepEqual(policy,{version:1,minPairs:10,maxCostBps:500,maxInputBps:500,maxReviewBps:500,
+  maxCaseCostBps:1000,caseIds:pairs.map(c=>c.caseId)})
+assert.deepEqual(singlePolicy,{...policy,minPairs:1,caseIds:["transitive-1"]})
+assert.equal(checkRegression(baseline,optimized,rates,policy).status,"pass")
+const reverse = checkRegression(optimized,baseline,rates,policy)
+assert.equal(reverse.status,"fail")
+assert.ok(reverse.violations.some(v=>v.rule==="total_cost"))
+const single = checkRegression(baseline.filter(c=>c.caseId===clipped[0].caseId),clipped,rates,singlePolicy)
+assert.equal(single.status,"fail")
+assert.deepEqual(single.violations,[{rule:"business",caseId:"transitive-1"}])
+console.log("regression checks passed · accepted optimization, rejected cost and business regressions")
 console.log("optimization checks passed · 10 pairs and 1 regression · packed SDK replay matched")
 NODE
 
