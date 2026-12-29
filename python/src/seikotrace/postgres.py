@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import socket
 from collections.abc import Iterable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 from .contract import parse_context_record, valid_key, valid_name
 from .cost import _rates as validate_rates
 from .exporter import RetryableExportError
+from .journal import Journal
 from .summary import parse_summary, valid_summary_window, valid_window
 
 
@@ -120,6 +122,35 @@ class PostgresStore:
             if _retryable(error):
                 raise RetryablePostgresError("PostgreSQL ingest failed") from None
             raise PostgresError("PostgreSQL ingest failed") from None
+
+    def replay(self, journal: Journal) -> dict[str, int]:
+        """Replay a snapshot in atomic batches without altering the journal.
+
+        Earlier batches remain committed on error. Replay from the start after
+        recovery. The ingest function verifies duplicates before accepting them.
+        """
+        if not isinstance(journal, Journal):
+            raise TypeError("Expected a Journal")
+        records = inserted = 0
+        batch = []
+        size = 2
+        with closing(journal.read()) as rows:
+            for record in rows:
+                length = len(_json(record).encode())
+                if batch and size + 1 + length > _MAX_BATCH_BYTES:
+                    inserted += self.append_many(batch)
+                    batch = []
+                    size = 2
+                size += length + int(bool(batch))
+                batch.append(record)
+                records += 1
+                if len(batch) == 256:
+                    inserted += self.append_many(batch)
+                    batch = []
+                    size = 2
+        if batch:
+            inserted += self.append_many(batch)
+        return dict(records=records, inserted=inserted)
 
     def read(self, *, start_ms: int, end_ms: int, limit: int) -> Iterator[dict]:
         """Stream one ordered snapshot. Close the iterator if stopping early."""

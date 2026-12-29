@@ -11,6 +11,7 @@ from threading import Condition, Thread
 from time import monotonic, sleep
 
 from .contract import parse_context_record
+from .journal import Journal
 
 _MIB = 1024 * 1024
 
@@ -29,16 +30,21 @@ class BatchExporter:
     """One FIFO worker. Use a synchronous, atomic, idempotent append_many sink.
 
     None or a valid insertion count (including zero) acknowledges every record.
+    Only exhausted retryable failures are eligible for the optional journal.
     Set I/O deadlines on the sink itself. Call close before process shutdown.
     """
 
     def __init__(self, append_many: Callable[[list[dict]], int | None], *,
                  max_records: int = 1024, max_bytes: int = 8 * _MIB,
                  batch_size: int = 64, batch_bytes: int = 4 * _MIB + 2,
-                 interval_ms: int = 1000, max_retries: int = 3, retry_ms: int = 100):
+                 interval_ms: int = 1000, max_retries: int = 3, retry_ms: int = 100,
+                 fallback: Journal | None = None):
         if (not callable(append_many) or iscoroutinefunction(append_many)
                 or iscoroutinefunction(append_many.__call__)):
             raise TypeError("Expected a synchronous append_many")
+        if fallback is not None and not isinstance(fallback, Journal):
+            raise TypeError("Expected a fallback Journal")
+        self._fallback = fallback
         self._append_many = append_many
         self._max_records = _bound(max_records, 1, 65536)
         self._max_bytes = _bound(max_bytes, 1, 256 * _MIB)
@@ -51,7 +57,7 @@ class BatchExporter:
         self._queue: deque[tuple[bytes, float]] = deque()
         self._closed = False
         self._flush_until = 0
-        self._counts = dict(accepted=0, delivered=0, failed=0, overflow=0, invalid=0,
+        self._counts = dict(accepted=0, delivered=0, archived=0, failed=0, overflow=0, invalid=0,
                             rejected_closed=0, retries=0, pending=0, pending_bytes=0,
                             in_flight=0, timeouts=0)
         Thread(target=self._work, name="seikotrace-export", daemon=True).start()
@@ -100,7 +106,7 @@ class BatchExporter:
         return self._drain(timeout_ms, True)
 
     def _settled(self) -> int:
-        return self._counts["delivered"] + self._counts["failed"]
+        return self._counts["accepted"] - self._counts["pending"]
 
     def _drain(self, timeout_ms: int, close: bool) -> bool:
         timeout = _bound(timeout_ms, 0, 2**31 - 1) / 1000
@@ -146,16 +152,19 @@ class BatchExporter:
                 if not batch:
                     return
                 self._counts["in_flight"] = len(batch)
-            delivered = self._deliver(batch)
+            delivered, archived = self._deliver(batch)
             with self._condition:
-                self._counts["delivered" if delivered else "failed"] += len(batch)
+                self._counts["delivered"] += delivered
+                self._counts["archived"] += archived
+                self._counts["failed"] += len(batch) - delivered - archived
                 self._counts["pending"] -= len(batch)
                 self._counts["pending_bytes"] -= sum(map(len, batch))
                 self._counts["in_flight"] = 0
                 del batch
                 self._condition.notify_all()
 
-    def _deliver(self, batch: list[bytes]) -> bool:
+    def _deliver(self, batch: list[bytes]) -> tuple[int, int]:
+        """Return the counts confirmed by the sink and the fallback, respectively."""
         for attempt in range(self._max_retries + 1):
             if attempt:
                 sleep(min(60000, self._retry_ms * 2 ** (attempt - 1)) / 1000)
@@ -167,10 +176,22 @@ class BatchExporter:
                 if isawaitable(result):
                     if iscoroutine(result):
                         result.close()
-                    return False
-                return result is None or (type(result) is int and 0 <= result <= len(batch))
+                    return 0, 0
+                if result is None or (type(result) is int and 0 <= result <= len(batch)):
+                    return len(batch), 0
+                return 0, 0
             except RetryableExportError:
                 continue
             except (Exception, asyncio.CancelledError):
-                return False
-        return False
+                return 0, 0
+
+        archived = 0
+        if self._fallback is not None:
+            for data in batch:
+                try:
+                    self._fallback.append(json.loads(data))
+                    archived += 1
+                except (Exception, asyncio.CancelledError):
+                    # A failed line must not hide successful writes or stop the worker.
+                    continue
+        return 0, archived

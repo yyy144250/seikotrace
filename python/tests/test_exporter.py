@@ -91,7 +91,7 @@ class ExporterTests(unittest.TestCase):
                 self.assertFalse(exporter.close(1))
                 self.assertFalse(exporter.submit(record(3)))
                 self.assertEqual(exporter.stats(), dict(
-                    accepted=1, delivered=0, failed=0, overflow=1, invalid=0,
+                    accepted=1, delivered=0, archived=0, failed=0, overflow=1, invalid=0,
                     rejected_closed=1, retries=0, pending=1, pending_bytes=size(record()),
                     in_flight=1, timeouts=2))
                 release.set()
