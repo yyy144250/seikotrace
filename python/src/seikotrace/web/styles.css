@@ -326,3 +326,18 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
 .manifest input { opacity:0; position:absolute; inset:0; width:100%; height:100%; cursor:pointer; }
 .manifest .btn:focus-within { outline:3px solid #44ae9c; outline-offset:2px; }
 .case-row>b { overflow-wrap:anywhere; max-width:12em; }
+
+#split-result { background:white; padding:19px 22px; border-radius:14px; border:1px solid var(--line); }
+#split-result .diagnosis { border:none; padding-top:0; margin:0; }
+.case-editor summary { padding:0; }
+.case-editor[open] summary { padding-bottom:12px; }
+.verify-lead { display:grid; grid-template-columns:1fr 1.4fr 1fr; padding:14px 17px; gap:14px; margin:16px 0 10px; border-radius:10px; background:var(--soft); }
+.verify-lead strong { display:block; font-size:18px; font-weight:640; margin-top:4px; overflow-wrap:anywhere; }
+.result[data-verdict=observed] .verify-lead { background:var(--mint); }
+.result[data-verdict=regression] .verify-lead { background:#fff2ed; }
+@media(max-width:760px) {
+  #split-result { padding:15px; }
+  .verify-lead { grid-template-columns:minmax(0,1fr); padding:11px 13px; gap:8px; }
+  .verify-lead>div { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+  .verify-lead strong { font-size:14px; margin:0; }
+}

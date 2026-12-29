@@ -68,6 +68,9 @@ test("multiple cases require independent manual pairs, with draft, detail and re
   click("#verify");
   const result=get("#verification");
   assert.equal(result.dataset.verdict,"observed");
+  assert.equal(get(".case-editor").open,false);
+  assert.ok(result.compareDocumentPosition(get(".case-row")) & 4);
+  assert.match(get(".verify-lead").textContent,/业务成功.*2 \/ 2 → 2 \/ 2/s);
   assert.match(result.textContent,/\$0\.000976\s*\$0\.000736\s*−\$0\.00024/);
   assert.match(result.textContent,/每次成功成本\s*\$0\.000488\s*\$0\.000368\s*−\$0\.00012/);
   assert.match(result.textContent,/−24\.59%/);

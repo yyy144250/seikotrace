@@ -68,7 +68,12 @@ function verification(v) {
   return html`<section class="panel result" id="verification" tabindex="-1" data-verdict="${v.verdict}">
     <h2>${titles[v.verdict]}</h2>
     ${v.blockers.length?html`<p class="notice">阻断项 · ${v.blockers.map(k=>reasons[k]).join(" · ")}</p>`:""}
-    <p class="caption">同一价格表估算，变化 = 调整后 − 调整前。总费用变化率 ${delta(v.change,x=>(x*100).toFixed(2)+"%")}。</p>
+    <div class="verify-lead">
+      <div><small>业务成功</small><strong>${a.ok} / ${a.runs} → ${b.ok} / ${b.runs}</strong></div>
+      <div><small>估算总费用</small><strong>${usd(a.costUsd)} → ${usd(b.costUsd)}</strong></div>
+      <div><small>总费用变化率</small><strong>${delta(v.change,x=>(x*100).toFixed(2)+"%")}</strong></div>
+    </div>
+    <p class="caption">使用同一价格表。变化 = 调整后 − 调整前。</p>
     <div class="tablewrap"><table class="ledger verification">
       <thead><tr><th>配对汇总</th><th>调整前</th><th>调整后</th><th>变化</th></tr></thead>
       <tbody>
@@ -108,7 +113,7 @@ function pairedCases(state,byId,used,rates) {
     return html`<div><small>${label} · ${record?timestamp(record.run.startedAt):"已超出范围"}</small>
       ${record?html`<button class="mono link" data-run="${id}">${id} ${icon("next")}</button>`:html`<code>${id}</code>`}</div>`;
   }
-  return html`<section class="panel">
+  return html`${v?verification(v):""}<section class="panel">
     <div class="between">
       <div class="actions"><h2>${pairs.some(p=>p.label)?"配对清单 · ":"已确认 "}${pairs.length} 对案例</h2>
         ${pairs.length?html`<button class="link" id="clear-pairs">清空配对</button>`:""}</div>
@@ -117,15 +122,14 @@ function pairedCases(state,byId,used,rates) {
       </div>
     </div>
     <p class="caption">检查业务是否退化、总费用和每次成功成本是否下降。${goal==="context"?"同时检查工具重复量和发送量是否下降。":""}</p>
-    ${pairs.some(p=>p.label)?html`<p class="caption">请核对清单，确认相同输入和验收条件后再验证。</p>`:""}
+    ${!v && pairs.some(p=>p.label)?html`<p class="caption">请核对清单，确认相同输入和验收条件后再验证。</p>`:""}
     ${stale?html`<p class="notice">存在重复或已超出范围的运行，请移除对应案例并重新配对。</p>`:""}
-    <div class="actions verify-actions">
+    ${v?"":html`<div class="actions verify-actions">
       <button class="primary" id="verify" ${ready&&!v?"":"disabled"}>${v?"已验证":"验证"} ${pairs.length} 对案例</button>
       ${draft?html`<small>请先加入或清空当前选择。</small>`:!ready && pairs.length<2?html`<small>至少确认两对案例，每条运行只能使用一次。</small>`:""}
-    </div>
+    </div>`}
   </section>
   ${overflow?html`<p class="notice" id="verification" tabindex="-1">统计范围过大，请移除部分案例后重试。</p>`:""}
-  ${v?verification(v):""}
   ${pairs.length?html`<section class="panel">
     <h2>${v?"逐对核查":"配对清单"}</h2>
     ${pairs.map(({before,after,label},i)=>{
@@ -163,7 +167,7 @@ export function compare({records},state,rates) {
       ${r?html`<button class="link mono" data-run="${r.run.traceId}">${r.run.traceId} ${icon("next")}</button>`:""}
     </div>`;
   }
-  return html`<section class="panel">
+  const form=html`<section class="panel">
     <div class="between">
       <h2>选择同一业务案例的两次运行</h2>
       <div class="segment" aria-label="对比方式">
@@ -186,5 +190,8 @@ export function compare({records},state,rates) {
       ${full?html`<small>每次最多验证 500 对，请先移除部分案例。</small>`:""}
       ${reused?html`<small>运行已加入其他配对，请重新选择。</small>`:before && before===after?html`<small>请换一条不同的运行记录。</small>`:""}
     </div>
-  </section>${multiple?pairedCases(state,byId,used,rates):valid && state.confirmed?comparison(before,after,rates):""}`;
+  </section>`;
+  const controls=multiple && state.confirmed?html`<details class="case-editor">
+    <summary>调整配对或切换到单个案例</summary>${form}</details>`:form;
+  return html`${controls}${multiple?pairedCases(state,byId,used,rates):valid && state.confirmed?comparison(before,after,rates):""}`;
 }

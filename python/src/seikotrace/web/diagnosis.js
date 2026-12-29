@@ -73,7 +73,7 @@ export function diagnosisPanel(d) {
     </div>
     ${d.advice.length?suggestions(d):""}
     <h3>每次运行 ${money(d.perRunDeltaUsd)}</h3>
-    <p class="caption">以下三列分解同一笔差额，不能跨列相加。每列按变化幅度排序，步骤按模型调用的直属父级归属。</p>
+    <p class="caption">以下三种视角分解同一笔差额，不能跨列相加。各项按变化幅度排序，步骤按模型调用的直属父级归属。</p>
     <div class="lenses">
       ${lens("模型",d.models,r=>html`<code>${r.model}</code> · ${r.provider}`)}
       ${lens("步骤",d.stages,r=>html`<code>${r.name}</code> · ${{model:"模型",tool:"工具",step:"步骤"}[r.kind]}`)}
