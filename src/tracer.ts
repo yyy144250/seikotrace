@@ -1,3 +1,4 @@
+import { isBatchHook } from "./batch.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { validateRates, type Metrics, type Rate } from "./cost.js";
 import { summarize } from "./cohort.js";
@@ -62,7 +63,8 @@ export function createTracer({app, environment = "default", rates = [], toolFiel
     const metrics = summarize([run], table);
     const result = {run, metrics, flow, insights: insights(run, metrics, flow)};
     if (onRunEnd) {
-      if (exports.size >= 64) lost++;
+      if (isBatchHook(onRunEnd)) onRunEnd(result);
+      else if (exports.size >= 64) lost++;
       else {
         const copy = structuredClone(result);
         const task = Promise.resolve().then(() => onRunEnd(copy))

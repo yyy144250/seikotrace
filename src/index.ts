@@ -20,3 +20,4 @@ export { createJournal } from "./journal.js";
 export { compareContext, type ContextCase, type ContextComparison } from "./context-comparison.js";
 export { formatContext, formatContextComparison } from "./format-context.js";
 export { analyzeSpend, type SpendInsight } from "./spend.js";
+export { createBatchExporter, RetryableExportError, type BatchOptions } from "./batch.js";
