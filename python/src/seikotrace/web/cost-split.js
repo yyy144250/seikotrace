@@ -1,4 +1,5 @@
 import {diagnoseCost} from "./engine.js";
+import {codePanel} from "./locations.js";
 import {diagnosisPanel} from "./diagnosis.js";
 import {html,number} from "./ui.js";
 
@@ -42,13 +43,17 @@ export function splitPeriods(records,chosen,rates) {
   const preview=html`<button id="diagnose" class="primary" ${issue?"disabled":""}>分析费用变化</button>
     ${issue?html`<small class="split-error">${issue}</small>`:html`<small>前段 ${number(before.length)} 次 · 后段 ${number(after.length)} 次 · 未纳入 ${number(records.length-before.length-after.length)} 次</small>
     ${before.length<10 || after.length<10?html`<small>每段至少需要 10 次运行才能拆解费用变化。</small>`:""}`}`;
-  let result="";
+  let result="",code;
   if (fields.confirmed && !issue) {
-    try { result=diagnosisPanel(diagnoseCost(before,after,rates)); }
+    try {
+      const report=diagnoseCost(before,after,rates);
+      code=codePanel(after,fields.code,"后段");
+      result=diagnosisPanel(report,code.point);
+    }
     catch (error) {
       if (!(error instanceof RangeError)) throw error;
       result=html`<p class="notice">当前统计范围过大，请缩短分析时段。</p>`;
     }
   }
-  return {controls,preview,result};
+  return {controls,preview,result,locations:code?.panel};
 }

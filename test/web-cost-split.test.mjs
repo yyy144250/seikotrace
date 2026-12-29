@@ -126,3 +126,53 @@ test("a fixed detail interval can analyze its own records and return to the orig
   assert.ok(find("#period-0"));
   assert.deepEqual(calls,[undefined,{from,until}]);
 });
+
+test("code.json annotates the exact tool, field and step only for the confirmed later runs",async t=>{
+  const records=batch().slice(0,20);
+  for (const r of records.slice(10)) {
+    r.run.spans[0].name="lookup"; // Identical labels must not imply identical locations.
+    r.run.spans[1].outputBytes=1000;
+    Object.assign(r.flow.sources[0],{bytes:1000,preparedBytes:2000,sentBytes:3000,fields:[{name:"rows",bytes:900}]});
+  }
+  const tool={kind:"tool",name:"lookup",file:"src/query.ts",line:4,symbol:"read"};
+  const map={version:1,app:"demo",environment:"test",name:"诊断",revision:"workspace",
+    traceIds:records.slice(10).map(r=>r.run.traceId),
+    entries:[tool,{...tool,kind:"field",field:"rows",line:7,symbol:"emit"},{...tool,kind:"step",line:3,symbol:"check"}]};
+  const {find,click,open,edit}=await mount(t,()=>snapshot(records));
+  open();
+  assert.equal(find("#code-file"),null);
+  click("#diagnose");
+  const send=async text=>{
+    const el=find("#code-file");
+    const raw=new TextEncoder().encode(text);
+    Object.defineProperty(el,"files",{value:[{size:raw.length,arrayBuffer:async()=>raw}]});
+    el.dispatchEvent(new el.ownerDocument.defaultView.Event("change",{bubbles:true}));
+    await new Promise(setImmediate);
+  };
+  const valid=JSON.stringify(map);
+  await send(valid);
+  const result=find("#locations");
+  assert.equal(result.ownerDocument.activeElement,result);
+  assert.match(result.textContent,/workspace/);
+  assert.doesNotMatch(result.textContent,/[a-f0-9]{32}/);
+  assert.match(find(".tool-lead [data-kind=tool]").textContent,/query.ts:4 · read/);
+  assert.match(find(".tool-lead [data-kind=field]").textContent,/query.ts:7 · emit/);
+  assert.match(find(".charge [data-kind=step]").textContent,/query.ts:3 · check/);
+  map.entries[1].field="other";
+  await send(JSON.stringify(map));
+  assert.match(find(".tool-lead [data-kind=field]").textContent,/缺少映射/);
+  assert.doesNotMatch(find("#locations").textContent,/emit/);
+  for (const text of [valid.replace('{"version"', '{"version":1,"version"'),valid.replace(map.traceIds[0],records[0].run.traceId)]) {
+    await send(text);
+    assert.equal(find("#locations"),null);
+    assert.equal(find(".code-point"),null);
+    assert.match(find("#code-hint").textContent,/导入失败/);
+  }
+  await send(valid);
+  const pending=send(valid);
+  edit("cut",utc(11));
+  await pending;
+  assert.equal(find("#code-panel"),null);
+  click("#diagnose");
+  assert.equal(find("#locations"),null);
+});

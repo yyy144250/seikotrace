@@ -44,6 +44,7 @@ export function cost({metrics:m,records},state,rates,range) {
     <p class="caption">实际计量覆盖 ${m.metered}/${m.modelCalls} 次。缓存和推理已包含在输入和输出内，仅汇总上报值。</p>`}
   </section>
   ${split?.result?html`<div id="split-result" tabindex="-1">${split.result}</div>`:""}
+  ${split?.locations}
   <section class="panel"><h2>费用怎么算？</h2>
     <p class="caption">每次成功成本 = 全部调用的估算费用 ÷ 成功的业务运行次数。缺少计价、结果未知或没有成功时不计算。</p>
     ${rates.length?html`<details><summary>查看本次价格表 · 美元 / 百万 Token</summary>

@@ -205,6 +205,30 @@ export function start(root, read) {
       if (field?.type==="search") field.setSelectionRange(active.selectionStart,active.selectionEnd);
     }
   }
+  function readManifest(file) {
+    if (!file.size || file.size>1048576) throw Error("size");
+    return file.arrayBuffer().then(raw=>new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw));
+  }
+  async function importLocal(control,target,key) {
+    const file=control.files?.[0];
+    if (!file || control.disabled) return;
+    // Withdraw a previous result immediately, even if the replacement fails.
+    if (target[key]!==undefined) {
+      delete target[key];
+      draw();
+      control=doc.getElementById(control.id);
+      if (!control) return;
+    }
+    control.disabled=true;
+    root.querySelector("#"+key+"-hint").textContent="正在本机核对…";
+    let text="";
+    try { text=await readManifest(file); }
+    catch { /* Empty text shows a generic import error. */ }
+    if (!root.contains(control)) return;
+    target[key]=text;
+    draw();
+    (root.querySelector("#locations") || doc.getElementById(control.id))?.focus();
+  }
   async function importPairs(control) {
     const file=control.files?.[0];
     if (!file) return;
@@ -212,11 +236,9 @@ export function start(root, read) {
     control.disabled=true;
     hint.textContent="正在本机核对配对清单…";
     try {
-      if (!file.size || file.size>1048576) throw Error("size");
-      const raw=await file.arrayBuffer();
+      const text=await readManifest(file);
       // A navigation, refresh or manual pick invalidates an in-flight import.
       if (!root.contains(control)) return;
-      const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw);
       const {before,after}=pairCases(selectedRows(Date.now()),text);
       state.pairs=before.map(({caseId,record},i)=>({
         label:caseId,before:record.run.traceId,after:after[i].record.run.traceId
@@ -231,6 +253,7 @@ export function start(root, read) {
     }
   }
   root.addEventListener("change",e=>{
+    if (e.target.id==="code-file") return importLocal(e.target,state.split,"code");
     if (e.target.id==="case-file") return importPairs(e.target);
     const {id,value}=e.target;
     if (id==="scope") Object.assign(state,defaults(),{scope:value});
@@ -254,6 +277,7 @@ export function start(root, read) {
     if (!e.target.dataset.split) return;
     state.split=readSplit(root);
     root.querySelector("#split-result")?.remove();
+    root.querySelector("#code-panel")?.remove();
     const records=selectedRows(Date.now());
     if (!records.length) return draw();
     // Keep the edited input and its caret while counting the two time ranges.
