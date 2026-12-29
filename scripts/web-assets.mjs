@@ -13,6 +13,7 @@ const output = await build({
     'export {compareContext} from "./src/context-comparison.ts";',
     'export {diagnoseCost} from "./src/diagnosis.ts";',
     'export {locateCode} from "./src/locations.ts";',
+    'export {checkRegression} from "./src/regression.ts";',
     'export {pairCases} from "./src/case-manifest.ts";',
     'export {verifyOptimization} from "./src/verification.ts";',
     'export {parseContextRecord} from "./src/context-record.ts";',

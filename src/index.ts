@@ -25,3 +25,4 @@ export { verifyOptimization, type OptimizationGoal, type OptimizationResult } fr
 export { diagnoseCost, type CostDiagnosis } from "./diagnosis.js";
 export { parseCodeMap, type CodeMap, type CodeEntry, type CodeKey } from "./code-map.js";
 export { locateCode, type CodeLocations } from "./locations.js";
+export { checkRegression, type RegressionCheck, type RegressionPolicy, type Violation } from "./regression.js";

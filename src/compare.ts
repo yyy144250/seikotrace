@@ -85,6 +85,12 @@ function differences<T extends object>(before: (T & Totals)[], after: (T & Total
 
 /** Offline paired comparison. Reject missing pairs, mixed tasks and replays across either side. */
 export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[], rates: readonly Rate[]): Comparison {
+  return pairedEvidence(before,after,rates).business;
+}
+
+// Preserve exact charges for policy comparisons without exposing bigint in JSON reports.
+export function pairedEvidence(before: readonly CaseRun[], after: readonly CaseRun[], rates: readonly Rate[]) {
+  const amounts = new Map<string,{before:bigint;after:bigint}>();
   const a = indexCases(before), b = indexCases(after);
   const ids = Array.from(a.keys()).sort();
   if (a.size !== b.size || ids.some(id => !b.has(id))) throw new TypeError("Expected matching caseIds");
@@ -121,6 +127,7 @@ export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[
     if (changed(x,y)) modelChange = true;
     const {metrics:previous,amount:oldAmount} = measure(left[i],-1n);
     const {metrics:current,amount:newAmount} = measure(right[i],1n);
+    amounts.set(id,{before:oldAmount,after:newAmount});
     beforeAmount += oldAmount;
     afterAmount += newAmount;
     const measured = [previous,current].every(row => row.modelCalls > 0 && !row.dropped && row.metered === row.modelCalls);
@@ -142,10 +149,11 @@ export function compareRuns(before: readonly CaseRun[], after: readonly CaseRun[
     ? dollars(afterAmount * BigInt(first.ok) - beforeAmount * BigInt(second.ok)) / (first.ok * second.ok)
     : null;
   const lower = costDeltaUsd !== null && costDeltaUsd < 0 && perSuccessDeltaUsd !== null && perSuccessDeltaUsd < 0;
-  return {
+  const business:Comparison = {
     before:first, after:second, cases, quality, costDeltaUsd, perSuccessDeltaUsd,
     models:differences<Model>(first.models,second.models,({provider,model}) => ({provider,model}),models,complete),
     stages:differences<Stage>(first.stages,second.stages,({kind,name}) => ({kind,name}),stages,complete),
     blockers, savings:blockers.length ? "inconclusive" : lower ? "observed" : "not_observed"
   };
+  return {business, amounts, beforeAmount, afterAmount};
 }

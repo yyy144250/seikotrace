@@ -1,5 +1,5 @@
 import { analyzeContext, type ContextSummary } from "./aggregate.js";
-import { compareRuns, type Comparison } from "./compare.js";
+import { pairedEvidence, type Comparison } from "./compare.js";
 import { parseContextRecord, type ContextRecord } from "./context-record.js";
 import type { Rate } from "./cost.js";
 
@@ -27,9 +27,13 @@ function pairs(input: readonly ContextCase[]) {
 /** Pair by externally assigned business case, never by time, model name or content. */
 export function compareContext(before: readonly ContextCase[], after: readonly ContextCase[],
                                rates: readonly Rate[] = []): ContextComparison {
+  return contextEvidence(before,after,rates).report;
+}
+
+export function contextEvidence(before: readonly ContextCase[], after: readonly ContextCase[], rates: readonly Rate[]) {
   const left = pairs(before), right = pairs(after);
   const run = ({caseId,record}: ContextCase) => ({caseId,run:record.run});
-  const business = compareRuns(left.map(run),right.map(run),rates);
+  const {business,...charges} = pairedEvidence(left.map(run),right.map(run),rates);
   const a = analyzeContext(left.map(p=>p.record)), b = analyzeContext(right.map(p=>p.record));
   const contextComplete = [a,b].every(s=>s.completeRuns===s.runs);
   const reviewDeltaBytes = contextComplete ? b.reviewBytes - a.reviewBytes : null;
@@ -50,5 +54,6 @@ export function compareContext(before: readonly ContextCase[], after: readonly C
   const verdict = business.quality.regressed.length ? "regression" :
     reviewDeltaBytes === null || sentDeltaBytes === null || business.savings === "inconclusive" ? "inconclusive" :
     reviewDeltaBytes < 0 && sentDeltaBytes < 0 && business.savings === "observed" ? "observed" : "not_observed";
-  return {before:a, after:b, business, contextComplete, reviewDeltaBytes, sentDeltaBytes, tools, verdict};
+  const report:ContextComparison = {before:a, after:b, business, contextComplete, reviewDeltaBytes, sentDeltaBytes, tools, verdict};
+  return {report,charges,left,right};
 }

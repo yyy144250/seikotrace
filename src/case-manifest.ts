@@ -13,6 +13,11 @@ function property(row:object, key:string|number) {
   return entry.value as string;
 }
 
+export function validCaseId(value:unknown):value is string {
+  return typeof value==="string" && validKey(value) &&
+    !/[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(value);
+}
+
 function rows(value:unknown) {
   if (typeof value==="string") {
     check(value.length<=1048576 && new TextEncoder().encode(value).length<=1048576);
@@ -28,7 +33,7 @@ function rows(value:unknown) {
     const keys = Reflect.ownKeys(row);
     check(keys.every(k=>typeof k==="string" && ["caseId","baseline","optimized","clipped"].includes(k)));
     const caseId = property(row,"caseId");
-    check(validKey(caseId) && !names.has(caseId) && !/[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(caseId));
+    check(validCaseId(caseId) && !names.has(caseId));
     names.add(caseId);
     return {caseId,baseline:property(row,"baseline"),optimized:property(row,"optimized"),
       clipped:keys.includes("clipped") ? property(row,"clipped") : undefined};

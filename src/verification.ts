@@ -1,4 +1,4 @@
-import { compareContext, type ContextCase, type ContextComparison } from "./context-comparison.js";
+import { contextEvidence, type ContextCase, type ContextComparison } from "./context-comparison.js";
 import type { Comparison } from "./compare.js";
 import type { Metrics, Rate } from "./cost.js";
 import type { ContextSummary } from "./aggregate.js";
@@ -21,15 +21,20 @@ function snapshot(pairs: readonly ContextCase[], metrics: Metrics, context: Cont
 /** Caller confirms the same scenarios on both sides. These are observations, not causal estimates. */
 export function verifyOptimization(before: readonly ContextCase[], after: readonly ContextCase[],
                                    rates: readonly Rate[] = [], goal: OptimizationGoal = "cost") {
+  return verificationEvidence(before,after,rates,goal).verification;
+}
+
+export function verificationEvidence(before: readonly ContextCase[], after: readonly ContextCase[],
+                                     rates: readonly Rate[], goal: OptimizationGoal) {
   if (goal !== "context" && goal !== "cost") throw new TypeError("Invalid optimization goal");
   if (before.length > 500 || after.length > 500) throw new RangeError("At most 500 case pairs");
   for (const side of [before,after]) {
     if (!Array.isArray(side) || side.some(p => !p || Object.keys(p).some(k => k !== "caseId" && k !== "record")))
       throw new TypeError("Expected caseId and record");
   }
-  const report = compareContext(before, after, rates);
+  const {report,charges,left,right} = contextEvidence(before, after, rates);
   const {business, reviewDeltaBytes, sentDeltaBytes, tools} = report;
-  const a = snapshot(before,business.before,report.before), b = snapshot(after,business.after,report.after);
+  const a = snapshot(left,business.before,report.before), b = snapshot(right,business.after,report.after);
   const blockers: Blocker[] = [...business.blockers];
   const local = !!(a.local.size || b.local.size);
   if (local) blockers.push("local_cache");
@@ -42,7 +47,8 @@ export function verifyOptimization(before: readonly ContextCase[], after: readon
     ? {...row, inputDelta:null, costDeltaUsd:null} : row);
   const verdict: ContextComparison["verdict"] = business.quality.regressed.length ? "regression" :
     blockers.length ? "inconclusive" : goal === "context" ? report.verdict : business.savings;
-  return {goal, verdict, blockers, before:a.summary, after:b.summary, deltaUsd, perSuccessDeltaUsd,
+  const verification = {goal, verdict, blockers, before:a.summary, after:b.summary, deltaUsd, perSuccessDeltaUsd,
     change, reviewDeltaBytes, sentDeltaBytes, cases, tools};
+  return {verification,charges};
 }
 export type OptimizationResult = ReturnType<typeof verifyOptimization>;
