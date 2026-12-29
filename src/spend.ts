@@ -19,6 +19,7 @@ export interface SpendInsight {
   volumeUsd: number | null;
   unitUsd: number | null;
   driver: "volume" | "unit" | null;
+  signal: "calls" | "input" | "output" | "cache" | null;
   evidenceFrom: number | null;
 }
 
@@ -46,7 +47,7 @@ export function analyzeSpend(value: unknown, query: SummaryWindow): SpendInsight
   const end = until - until % step;
   const length = Math.floor((end - from) / step / 2) * step;
   const result: SpendInsight = {status:"insufficient", reason:"window", before:null, after:null,
-    deltaUsd:null, change:null, volumeUsd:null, unitUsd:null, driver:null, evidenceFrom:null};
+    deltaUsd:null, change:null, volumeUsd:null, unitUsd:null, driver:null, signal:null, evidenceFrom:null};
   if (length <= 0) return result;
   const split = end - length;
   const rows = buckets.filter(b => b.from >= split - length && b.until <= end);
@@ -75,5 +76,18 @@ export function analyzeSpend(value: unknown, query: SummaryWindow): SpendInsight
   return {...result, status:!significant ? "stable" : delta > 0 ? "increase" : "decrease",
     reason:null, deltaUsd:delta, change, volumeUsd:volume, unitUsd:unit,
     driver:significant ? Math.abs(volume) >= Math.abs(unit) ? "volume" : "unit" : null,
+    signal:significant && unit > 0 && delta > 0 ? signal(a,b) : null,
     evidenceFrom:peak.from};
+}
+
+// Surface one observable lead, never a causal explanation or projected savings.
+// Normalize calls by runs and tokens by calls so traffic alone cannot trigger these hints.
+function signal(a: Interval, b: Interval): SpendInsight["signal"] {
+  const rises = (x: number, y: number) => x > 0 && y >= 1.2 * x;
+  if (rises(a.modelCalls / a.runs, b.modelCalls / b.runs)) return "calls";
+  if (rises(a.input / a.modelCalls, b.input / b.modelCalls)) return "input";
+  if (rises(a.output / a.modelCalls, b.output / b.modelCalls)) return "output";
+  if (a.cacheReports === a.modelCalls && b.cacheReports === b.modelCalls && a.input && b.input &&
+      a.cached / a.input - b.cached / b.input >= 0.1 - Number.EPSILON) return "cache";
+  return null;
 }

@@ -56,3 +56,16 @@ test("computes equal time exposure even with gaps, partial edges and odd grids",
   assert.throws(()=>check(row(0,1,2),row(0,1,2)));
   assert.throws(()=>check(row(0,10,1,{input:Number.MAX_SAFE_INTEGER}),row(10,10,1)),RangeError);
 });
+
+test("investigation leads are normalized and require observable evidence",()=>{
+  const a = row(0,10,1,{cached:30,cacheReports:10});
+  for (const [signal,extra] of [
+    ["calls",{modelCalls:24,metered:24,priced:24}],["input",{input:120}],["output",{output:24}],
+    ["cache",{cached:50,cacheReports:20}],[null,{cached:0,cacheReports:19}]
+  ]) {
+    const b = row(20,20,3,extra);
+    assert.equal(check(a,b).signal,signal);
+    assert.equal(check(a,{...b,costUsd:2}).signal,null);
+  }
+  assert.equal(check(a,row(20,10,1),row(30,10,3)).evidenceFrom,30);
+});

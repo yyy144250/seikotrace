@@ -1,4 +1,4 @@
-import {parseSummary} from "./engine.js";
+import {analyzeSpend, parseSummary} from "./engine.js";
 import {checkWindow, detailRange, scopeKey, snapshot} from "./model.js";
 
 const steps={"1h":300000, "24h":3600000, "7d":3600000, "30d":86400000};
@@ -41,7 +41,8 @@ export function rollup(data,requested) {
     {from:source.from,until:source.until,step});
   const byStart=new Map(buckets.map(b=>[b.from,b]));
   const periods=intervals(source,step).map(range=>({...range,metrics:byStart.get(range.from)??null}));
-  return {source,demo,step,periods,scope:scopeKey(scope),totals:totals(buckets)};
+  const insight=analyzeSpend({scope,buckets},{from:source.from,until:source.until,step});
+  return {source,demo,step,periods,insight,scope:scopeKey(scope),totals:totals(buckets)};
 }
 
 export function bucketSnapshot(data,requested,summary) {
