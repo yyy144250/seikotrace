@@ -5,18 +5,20 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
 
 import psycopg
 from pg_scratch import MIGRATION, database
+from spend_demo import spend_demo, check_spend
 from seikotrace.postgres import POSTGRES_SQL, PostgresStore
 from seikotrace.ui import _Server, serve_workbench
 
 
-def verify_ui(store, expected_ids=None):
+@contextmanager
+def viewer(store):
     # The server reads PostgreSQL, not an exported journal or a test callback.
     with _Server(read=store.read, summary=store.summary, rates="rates.json", demo=True) as server:
         thread = Thread(target=server.serve_forever)
@@ -30,31 +32,41 @@ def verify_ui(store, expected_ids=None):
                     assert response.status == 200, response.status
                     return json.load(response)
 
-            trend = fetch("?window=24h")
-            assert trend["version"] == 2 and "records" not in trend
-            runs = []
-            for b in trend["buckets"]:
-                data = fetch(f"?from={b['from']}&until={b['until']}")
-                assert data["version"] == 1 and len(data["records"]) == b["runs"]
-                runs.extend(data["records"])
-            totals = {key: sum(b[key] for b in trend["buckets"]) for key in
-                      ("runs", "modelCalls", "ok", "error", "input", "output", "metered", "priced")}
-            ids = {r["run"]["traceId"] for r in runs}
-            assert len(runs) == len(ids)
-            if expected_ids is not None:
-                assert expected_ids == ids
-                assert totals == dict(runs=640, modelCalls=1280, ok=640, error=0,
-                                      input=33280, output=7680, metered=1280, priced=1280), totals
-                amount = sum(row["costUsd"] for row in trend["buckets"])
-                assert round(amount, 12) == 0.09728, amount
-            else:
-                assert len(ids) == 4
-                assert totals == dict(runs=4, modelCalls=8, ok=3, error=1, input=240,
-                                      output=50, metered=6, priced=6), totals
-            print("PostgreSQL → HTTP → detail verified", totals, flush=True)
+            def detail(start, end):
+                data = fetch(f"?from={start}&until={end}")
+                assert data["version"] == 1
+                return data["records"]
+
+            yield fetch("?window=24h"), detail
         finally:
             server.shutdown()
             thread.join()
+
+
+def verify_ui(store, expected_ids=None):
+    with viewer(store) as (trend, detail):
+        assert trend["version"] == 2 and "records" not in trend
+        runs = []
+        for b in trend["buckets"]:
+            rows = detail(b["from"], b["until"])
+            assert len(rows) == b["runs"]
+            runs.extend(rows)
+        totals = {key: sum(b[key] for b in trend["buckets"]) for key in
+                  ("runs", "modelCalls", "ok", "error", "input", "output", "metered", "priced")}
+        ids = {r["run"]["traceId"] for r in runs}
+        assert len(runs) == len(ids)
+        if expected_ids is not None:
+            assert expected_ids == ids
+            assert totals == dict(runs=640, modelCalls=1280, ok=640, error=0,
+                                  input=33280, output=7680, metered=1280, priced=1280), totals
+            amount = sum(row["costUsd"] for row in trend["buckets"])
+            assert round(amount, 12) == 0.09728, amount
+        else:
+            assert len(ids) == 4
+            assert totals == dict(runs=4, modelCalls=8, ok=3, error=1, input=240,
+                                  output=50, metered=6, priced=6), totals
+        print("PostgreSQL → HTTP → detail verified", totals, flush=True)
+        return runs
 
 
 def run_agents(env, load):
@@ -69,23 +81,24 @@ def run_agents(env, load):
                                 stdout=subprocess.PIPE, text=True)
         return json.loads(result.stdout)
 
-    ids = set()
+    by_agent = {}
     with ThreadPoolExecutor(max_workers=2) as workers:
         for result in workers.map(run, commands):
             traces = result.pop("ids")
             stats = result["stats"]
             assert stats["accepted"] == stats["delivered"] == len(traces)
             assert not any(stats[key] for key in ("pending", "overflow", "failed", "invalid", "archived", "timeouts"))
-            ids.update(traces)
+            by_agent[result["agent"]] = traces
             print(json.dumps(result), flush=True)
-    assert len(ids) == 640
-    return ids
+    assert len(set().union(*by_agent.values())) == 640
+    return by_agent
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", action="store_true", help="inspect the temporary database until Ctrl+C")
     parser.add_argument("--load", action="store_true", help="run both installed agents concurrently")
+    parser.add_argument("--insights", action="store_true", help="show simulated before/after periods")
     args = parser.parse_args()
     assert POSTGRES_SQL.read_bytes() == MIGRATION.read_bytes() == Path(
         "node_modules/seikotrace/dist/postgres.sql").read_bytes()
@@ -100,15 +113,21 @@ def main():
                            check=True, timeout=90)
     with database() as name:
         env = dict(os.environ, PGDATABASE=name)
-        ids = run_agents(env, args.load)
+        agents = run_agents(env, args.load or args.insights)
 
         def reader():
             return psycopg.connect(dbname=name, options="-c default_transaction_read_only=on -c statement_timeout=10000")
 
         store = PostgresStore(reader, tenant="demo", app="support", environment="demo", name="answer")
-        verify_ui(store, ids)
-        if args.ui:
+        records = verify_ui(store, set().union(*agents.values()) if agents else None)
+        if args.ui and not agents:
             serve_workbench(store.read, summary=store.summary, rates="rates.json", demo=True)
+    if agents:
+        with spend_demo(records, agents) as demo:
+            with viewer(demo) as (trend, detail):
+                check_spend(trend, detail)
+            if args.ui:
+                serve_workbench(demo.read, summary=demo.summary, rates="rates.json", demo=True)
 
 
 if __name__ == "__main__":

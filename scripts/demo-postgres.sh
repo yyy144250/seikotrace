@@ -11,8 +11,8 @@ if [ "${1:-}" = --apple-silicon ]; then
     shift
 fi
 case "${1:-}" in
-    ""|--check|--load|--million|--benchmark) ;;
-    *) echo 'Usage: demo-postgres.sh [--apple-silicon] [--check|--load|--million|--benchmark]' >&2; exit 2;;
+    ""|--check|--load|--insights|--million|--benchmark) ;;
+    *) echo 'Usage: demo-postgres.sh [--apple-silicon] [--check|--load|--insights|--million|--benchmark]' >&2; exit 2;;
 esac
 [ "$#" -le 1 ] || exit 2
 # A short socket name avoids the macOS sun_path limit. Never reuse PGDATA.
@@ -53,5 +53,6 @@ case "${1:-}" in
         ;;
     --check) sh scripts/verify-postgres.sh ;;
     --load) sh scripts/verify-postgres.sh --load ;;
+    --insights) sh scripts/verify-postgres.sh --insights --ui ;;
     *) sh scripts/verify-postgres.sh --ui ;;
 esac
