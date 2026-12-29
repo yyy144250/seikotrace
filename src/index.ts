@@ -21,3 +21,4 @@ export { compareContext, type ContextCase, type ContextComparison } from "./cont
 export { formatContext, formatContextComparison } from "./format-context.js";
 export { analyzeSpend, type SpendInsight } from "./spend.js";
 export { createBatchExporter, RetryableExportError, type BatchOptions } from "./batch.js";
+export { verifyOptimization, type OptimizationGoal, type OptimizationResult } from "./verification.js";
