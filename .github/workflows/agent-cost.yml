@@ -1,0 +1,68 @@
+name: Agent cost regression
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: sh ci/collect.sh "$RUNNER_TEMP/candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulated-agent-${{ github.run_id }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/candidate/cases.json
+            ${{ runner.temp }}/candidate/code.json
+            ${{ runner.temp }}/candidate/runs.jsonl
+
+  compare:
+    name: Check business outcome and cost
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Build and execute only the reference checkout on this runner.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: sh ci/collect.sh "$RUNNER_TEMP/reference"
+      - uses: actions/download-artifact@v5
+        with:
+          name: simulated-agent-${{ github.run_id }}
+          path: ${{ runner.temp }}/incoming
+      - name: Check fresh simulations against the reference policy
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/candidate"
+          for file in cases.json code.json runs.jsonl; do
+            src="$RUNNER_TEMP/incoming/$file"
+            test -f "$src" && test ! -L "$src" || exit 2
+            install -m 600 "$src" "$RUNNER_TEMP/candidate/$file"
+          done
+          node ci/compare.mjs "$RUNNER_TEMP/reference" "$RUNNER_TEMP/candidate" \
+            "$(git rev-parse HEAD)" "$GITHUB_SHA"
