@@ -24,6 +24,110 @@ async function mount(t,read) {
   return {app,root,find,calls,window,click:async selector=>{find(selector).click();await settle();}};
 }
 
+// Leave eleven empty buckets on either side of the pair. A sparse-array index
+// would open the wrong interval for the record at the start of the second half.
+function paired(before={},after={}) {
+  const base={from,until,runs:20,ok:20,error:0,canceled:0,unknown:0,modelCalls:20,
+    metered:20,input:2000,output:400,cached:1000,cacheReports:20,priced:20,costUsd:10,dropped:0};
+  return {...summary([{...base,from:from-hour,until:from,...before},{...base,...after}]),
+    source:{window:"24h",from:from-12*hour,until:from+12*hour}};
+}
+
+test("cost insight uses only summary data, then opens the peak bucket on the cost page",async t=>{
+  const {find,click,calls,window}=await mount(t,q=>q?details(q):paired({},{costUsd:15,input:4000}));
+  assert.match(find("[data-insight=increase]").textContent,/费用上涨 50%/);
+  assert.match(find(".insight h3").textContent,/每次运行费用/);
+  assert.match(find(".insight .caption").textContent,/输入.*100 Token.*200 Token.*上下文/);
+  assert.match(find(".insight table").textContent,/\$10\.00.*\$15\.00.*\+\$5\.00/);
+  assert.equal(find("#cost-evidence").dataset.bucket,"12");
+  await click(".insight summary");
+  assert.equal(find(".insight details").open,true);
+  assert.deepEqual(calls,[undefined]);
+  await click("#cost-evidence");
+  assert.deepEqual(calls,[undefined,{from,until}]);
+  assert.equal(find("h1").textContent,"费用分析");
+  assert.match(find(".breakdown").textContent,/mini/);
+  await click("main [data-page=trends]");
+  assert.equal(window.document.activeElement.id,"cost-evidence");
+  assert.equal(calls.length,2);
+});
+
+test("insight distinguishes volume, unit, zero base, declines and missing evidence",async t=>{
+  let data=paired({},{runs:40,ok:40,costUsd:20});
+  const {app,find}=await mount(t,()=>data);
+  assert.match(find(".insight h3").textContent,/业务运行次数/);
+  for (const [before,after,status,text] of [
+    [{},{costUsd:5},"decrease",/费用下降 50%/],
+    [{},{},"stable",/费用平稳/],
+    [{costUsd:0},{},"increase",/费用上涨/],
+    [{},{runs:9,ok:9},"insufficient",/样本不足/],
+    [{},{dropped:1},"partial",/记录不全/],
+    [{},{priced:0,costUsd:null},"partial",/计价不全/],
+    [{},{metered:10,cacheReports:10,priced:10},"partial",/用量不全/],
+  ]) {
+    data=paired(before,after);
+    await app.refresh();
+    const panel=find("[data-insight="+status+"]");
+    assert.match(panel.textContent,text);
+    assert.doesNotMatch(panel.textContent,/undefined|NaN|Infinity|∞/);
+    if (before.costUsd===0) assert.doesNotMatch(find(".insight-badge").textContent,/%/);
+    if (status==="partial" || status==="insufficient") {
+      assert.equal(find(".insight table"),null);
+      assert.doesNotMatch(panel.textContent,/费用上涨|费用下降|费用平稳/);
+    }
+  }
+});
+
+test("unpriced evidence retains cost navigation across a capacity retry",async t=>{
+  const {find,click,calls,window}=await mount(t,q=>{
+    if (!q) return paired({},{priced:0,costUsd:null});
+    if (q.until-q.from>300000) throw Error("limit");
+    return details(q);
+  });
+  await click("#cost-evidence");
+  assert.equal(find("#slice").options.length,12);
+  find("#slice").selectedIndex=Math.floor((record.run.startedAt-from)/300000);
+  await click("#retry");
+  assert.equal(find("h1").textContent,"费用分析");
+  assert.equal(calls.length,3);
+  await click("nav [data-page=trends]");
+  assert.equal(window.document.activeElement.id,"cost-evidence");
+});
+
+test("focusing evidence or expanding the calculation pauses automatic reads",async t=>{
+  let tick;
+  const {find,click,calls,window}=await mount(t,()=>paired({dropped:1},{}));
+  window.setInterval=fn=>{tick=fn;return 9;};
+  await click("#auto");
+  const button=find("#cost-evidence");
+  assert.equal(button.dataset.bucket,"11");
+  button.focus();
+  await tick();
+  button.blur();
+  await click(".insight summary");
+  await tick();
+  assert.deepEqual(calls,[undefined]);
+  await click(".insight summary");
+  await tick();
+  assert.deepEqual(calls,[undefined,"24h"]);
+  await click("#auto");
+});
+
+test("unit-cost leads include model calls, output and cache share only when reported",async t=>{
+  let data=paired();
+  const {app,find}=await mount(t,()=>data);
+  for (const [metrics,tip] of [
+    [{modelCalls:40,metered:40,priced:40},/模型调用.*1 次.*2 次.*重试/],
+    [{output:800},/输出.*20 Token.*40 Token.*回答长度/],
+    [{cached:600},/缓存读取占比.*50%.*30%.*提示词/],
+    [{cached:600,cacheReports:19},/按模型和步骤/],
+  ]) {
+    data=paired({},{...metrics,costUsd:20});
+    await app.refresh();
+    assert.match(find(".insight .caption").textContent,tip);
+  }
+});
+
 test("million-run trend reads only a summary, separates unpriced calls and opens exact details",async t=>{
   const missing={...bucket,from:until,until:until+hour,priced:0,costUsd:null,dropped:0};
   const {app,find,root,click,calls,window}=await mount(t,q=>q?details(q):summary([bucket,missing]));

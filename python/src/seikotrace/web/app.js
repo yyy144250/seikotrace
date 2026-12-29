@@ -109,7 +109,10 @@ export function start(root, read) {
   function accept(data,requested) {
     if (detailRange(requested)) {
       const next=bucketSnapshot(data,requested,summary);
-      if (requested!==interval) Object.assign(state,defaults(),{page:"runs"});
+      if (requested!==interval) {
+        Object.assign(state,defaults(),{page:origin?.page??"runs"});
+        if (state.page==="cost") state.dimension="models";
+      }
       interval=requested;
       db=next;
     } else if (summary || (!db && data?.version===2)) {
@@ -206,7 +209,7 @@ export function start(root, read) {
     if(el.dataset.window) return refresh(false,el.dataset.window);
     if (el.dataset.bucket && !busy) {
       const {from,until}=summary.periods[el.dataset.bucket];
-      origin={id:el.id,scroll:win.scrollY};
+      origin={id:el.id,scroll:win.scrollY,page:el.id==="cost-evidence"?"cost":"runs"};
       return refresh(false,{from,until});
     }
     if (el.id==="retry") return refresh(false,retries[root.querySelector("#slice").value]);
