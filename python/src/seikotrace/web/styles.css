@@ -351,3 +351,13 @@ nav button:focus-visible { outline-offset:-3px; border-radius:5px; }
 @media(max-width:750px) {
   .location { grid-template-columns:minmax(0,1fr); }
 }
+
+#gate { margin-top:15px; padding:14px 16px; border-radius:10px; background:var(--soft); overflow-wrap:anywhere; }
+#gate[data-gate=pass] { background:var(--mint); }
+#gate[data-gate=pass] h3 { color:var(--brand); }
+#gate[data-gate=fail] { background:#fff2ed; }
+#gate[data-gate=fail] h3,#gate [data-rule] { color:var(--bad); }
+#gate [data-rule],#gate [data-blocker],.gate-limits { font-size:13px; margin-top:5px; }
+.gate-limits { display:flex; flex-wrap:wrap; gap:5px 18px; }
+.case-row>b { max-width:160px; overflow-wrap:anywhere; }
+.tool-delta>div { min-width:0; }

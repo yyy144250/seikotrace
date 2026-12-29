@@ -19,7 +19,7 @@ const pages = {
 const trendPage=["运行趋势",trends];
 const selection=()=>({before:"",after:"",confirmed:false});
 const defaults=()=>({status:"",order:"time",query:"",index:0,detail:null,tool:"",
-  ...selection(),multiple:false,pairs:[],goal:"cost",split:null});
+  ...selection(),multiple:false,pairs:[],candidate:"optimized",goal:"cost",split:null});
 const errors = {
   auth:"请从终端重新复制含 # 后半段的完整本机链接。",
   duplicate:"运行编号或请求编号重复。检查是否同时指定了原日志和副本。",
@@ -89,6 +89,7 @@ export function start(root, read) {
       ${summary && !db?trends(summary,state.trend,busy,diagnosis):db?body(page,rows,source || (state.days?{from:now-state.days*86400000,until:now}:null)):""}`;
   }
   function draw() {
+    if (!state.confirmed) state.checks=undefined;
     let view;
     try { view=content(); } catch { error="format"; view=""; }
     const nav=summary?(interval?{trends:trendPage,...pages}:{}):pages;
@@ -209,7 +210,7 @@ export function start(root, read) {
     if (!file.size || file.size>1048576) throw Error("size");
     return file.arrayBuffer().then(raw=>new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw));
   }
-  async function importLocal(control,target,key) {
+  async function importLocal(control,target,key,result) {
     const file=control.files?.[0];
     if (!file || control.disabled) return;
     // Withdraw a previous result immediately, even if the replacement fails.
@@ -219,7 +220,8 @@ export function start(root, read) {
       control=doc.getElementById(control.id);
       if (!control) return;
     }
-    control.disabled=true;
+    // Both file reads redraw this view. Only allow one active selection at a time.
+    for (const input of root.querySelectorAll("#code-file,#policy-file")) input.disabled=true;
     root.querySelector("#"+key+"-hint").textContent="正在本机核对…";
     let text="";
     try { text=await readManifest(file); }
@@ -227,7 +229,7 @@ export function start(root, read) {
     if (!root.contains(control)) return;
     target[key]=text;
     draw();
-    (root.querySelector("#locations") || doc.getElementById(control.id))?.focus();
+    (root.querySelector(result) || doc.getElementById(control.id))?.focus();
   }
   async function importPairs(control) {
     const file=control.files?.[0];
@@ -239,9 +241,9 @@ export function start(root, read) {
       const text=await readManifest(file);
       // A navigation, refresh or manual pick invalidates an in-flight import.
       if (!root.contains(control)) return;
-      const {before,after}=pairCases(selectedRows(Date.now()),text);
+      const {before,after}=pairCases(selectedRows(Date.now()),text,state.candidate);
       state.pairs=before.map(({caseId,record},i)=>({
-        label:caseId,before:record.run.traceId,after:after[i].record.run.traceId
+        caseId,before:record.run.traceId,after:after[i].record.run.traceId
       }));
       state.confirmed=false;
       draw();
@@ -249,15 +251,17 @@ export function start(root, read) {
     } catch {
       control.disabled=false;
       control.value="";
-      hint.textContent="导入失败。请检查清单格式、重复编号及运行范围，最多 500 对、1 MiB。";
+      hint.textContent="导入失败。请检查清单格式、重复编号及运行范围，最多 500 对、1 MiB。"+
+        (state.candidate==="clipped"?"需有 clipped 案例，并载入清单引用的全部运行。":"");
     }
   }
   root.addEventListener("change",e=>{
-    if (e.target.id==="code-file") return importLocal(e.target,state.split,"code");
+    if (e.target.id==="code-file") return importLocal(e.target,state.page==="cost"?state.split:state.checks,"code","#locations");
+    if (e.target.id==="policy-file") return importLocal(e.target,state.checks,"policy","#gate");
     if (e.target.id==="case-file") return importPairs(e.target);
     const {id,value}=e.target;
     if (id==="scope") Object.assign(state,defaults(),{scope:value});
-    else if(id==="tool") state.tool=value;
+    else if(id==="tool" || id==="candidate") state[id]=value;
     else if(id==="before" || id==="after") {state[id]=value;state.confirmed=false;}
     else if(id==="status" || id==="order") {state[id]=value;state.index=0;}
     else return;
@@ -355,7 +359,13 @@ export function start(root, read) {
       focus="[data-mode][aria-pressed=true]";
     }
     else if (el.id==="add-pair" || el.id==="clear-pair") {
-      if (el.id==="add-pair") state.pairs.push({before:state.before,after:state.after});
+      if (el.id==="add-pair") {
+        // Imported labels may already include case-N. Keep existing IDs stable on removal.
+        const used=new Set(state.pairs.map(p=>p.caseId));
+        let n=state.pairs.length+1;
+        while (used.has("case-"+n)) n++;
+        state.pairs.push({before:state.before,after:state.after,caseId:"case-"+n,manual:true});
+      }
       Object.assign(state,selection());
       focus="#before";
     }
@@ -375,7 +385,10 @@ export function start(root, read) {
     }
     else if (el.id==="confirm" || el.id==="verify") {
       state.confirmed=true;
-      if (el.id==="verify") focus="#verification";
+      if (el.id==="verify") {
+        state.checks={};
+        focus="#verification";
+      }
     }
     else if (el.dataset.side && state.detail) {
       state[el.dataset.side]=state.detail;

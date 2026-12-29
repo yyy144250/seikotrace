@@ -213,3 +213,111 @@ test("import an explicit local manifest, confirm separately and discard stale re
   assert.equal(get(".case-row"),null);
   assert.ok(get("#case-file"));
 });
+
+function send(get,selector,value) {
+  const file=get(selector);
+  const bytes=new TextEncoder().encode(typeof value==="string"?value:JSON.stringify(value));
+  Object.defineProperty(file,"files",{value:[{size:bytes.length,arrayBuffer:async()=>bytes}]});
+  file.dispatchEvent(new file.ownerDocument.defaultView.Event("change",{bubbles:true}));
+  return new Promise(setImmediate);
+}
+
+const policy={version:1,minPairs:2,maxCostBps:0,maxCaseCostBps:0,maxInputBps:0,maxReviewBps:0};
+
+test("manual case IDs drive the gate, and replacing or editing evidence withdraws old results",async t=>{
+  const {get,click,pair,records}=await mount(t);
+  pair(0,3);
+  pair(2,1);
+  assert.equal(get("#policy-file"),null);
+  assert.equal(get("#code-file"),null);
+  click("#verify");
+  const p={...policy,caseIds:["case-2","case-1"]};
+  await send(get,"#policy-file",p);
+  assert.equal(get("#gate").dataset.gate,"pass");
+  assert.equal(get("#gate").ownerDocument.activeElement,get("#gate"));
+  assert.match(get("#gate").textContent,/重复待查量 ≤ 0%/);
+  const code={version:1,app:"demo",environment:"test",name:"诊断",revision:"workspace",
+    traceIds:[records[3].run.traceId,records[1].run.traceId],
+    entries:[{kind:"tool",name:"lookup",file:"src/tools.ts",line:27,symbol:"lookup"}]};
+  await send(get,"#code-file",code);
+  assert.match(get(".tool-delta").textContent,/tools.ts:27/);
+  assert.ok(get("#locations"));
+  assert.ok(get("#gate[data-gate=pass]"));
+  await send(get,"#code-file",{...code,traceIds:[records[0].run.traceId,records[2].run.traceId]});
+  assert.equal(get("#locations"),null);
+  assert.match(get("#code-hint").textContent,/导入失败/);
+  const bad=send(get,"#policy-file",'{"minPairs":2,'+JSON.stringify(p).slice(1));
+  assert.equal(get("#gate"),null);
+  await bad;
+  assert.match(get("#policy-hint").textContent,/导入失败/);
+  await send(get,"#policy-file",{...policy,minPairs:3,caseIds:["missing"]});
+  assert.equal(get("#gate").dataset.gate,"inconclusive");
+  assert.ok(get("#gate [data-blocker=min_pairs]"));
+  assert.ok(get("#gate [data-blocker=case_set]"));
+  await send(get,"#code-file",code);
+  const pending=send(get,"#policy-file",p);
+  click("[data-goal=context]");
+  click("#verify");
+  await pending;
+  assert.equal(get("#gate"),null);
+  assert.equal(get("#locations"),null);
+  await send(get,"#policy-file",p);
+  click("[data-remove-pair='0']");
+  assert.equal(get("#gate"),null);
+  assert.equal(get(".case-row b").textContent,"case-2");
+});
+
+test("both manifest candidates require all 21 referenced runs and retain the business label on failure",async t=>{
+  const {get,click,choose,records,app,root}=await mount(t);
+  const rows=Array.from({length:21},(_,i)=>{
+    const row=record("a",i>=10);
+    row.run.traceId=(i+1).toString(16).padStart(32,"0");
+    return row;
+  });
+  rows[20].run.status="error";
+  const cases=rows.slice(0,10).map((r,i)=>({caseId:"order-"+i,baseline:r.run.traceId,optimized:rows[i+10].run.traceId}));
+  cases[7].clipped=rows[20].run.traceId;
+  records.splice(0,records.length,...rows.slice(0,20));
+  await app.refresh();
+  assert.equal(get("#candidate").value,"optimized");
+  await send(get,"#case-file",cases);
+  assert.match(get("#manifest-hint").textContent,/导入失败/);
+  records.push(rows[20]);
+  await app.refresh();
+  const pending=send(get,"#case-file",cases);
+  choose("#candidate","clipped");
+  await pending;
+  assert.equal(get(".case-row"),null);
+  await send(get,"#case-file",cases);
+  assert.equal(root.querySelectorAll(".case-row").length,1);
+  assert.equal(get(".case-row b").textContent,"order-7");
+  click("#verify");
+  const p={...policy,caseIds:cases.map(c=>c.caseId)};
+  await send(get,"#policy-file",p);
+  assert.ok(get("#gate[data-gate=fail]"));
+  assert.match(get("#gate [data-rule=business]").textContent,/业务退化.*order-7/);
+  assert.ok(get("#gate [data-blocker=min_pairs]"));
+  click("#clear-pairs");
+  choose("#candidate","optimized");
+  await send(get,"#case-file",cases);
+  assert.equal(root.querySelectorAll(".case-row").length,10);
+  click("#verify");
+  assert.equal(get("#gate"),null);
+  await send(get,"#policy-file",p);
+  assert.ok(get("#gate[data-gate=pass]"));
+});
+
+test("a cost violation shows the imported business ID even if the total cost goes down",async t=>{
+  const {get,click,records,app}=await mount(t);
+  records[3].run.spans[3].usage.input=130;
+  await app.refresh();
+  const id=i=>records[i].run.traceId;
+  await send(get,"#case-file",[{caseId:"winter",baseline:id(0),optimized:id(3)},
+    {caseId:"autumn",baseline:id(2),optimized:id(1)}]);
+  click("#verify");
+  assert.ok(get("#verification[data-verdict=observed]"));
+  await send(get,"#policy-file",policy);
+  assert.equal(get("#gate").dataset.gate,"fail");
+  assert.match(get("#gate [data-rule=case_cost]").textContent,/单案例费用超限.*winter/);
+  assert.doesNotMatch(get("#gate").textContent,/[a-f0-9]{32}/);
+});
